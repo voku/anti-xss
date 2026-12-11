@@ -3935,4 +3935,70 @@ nodeValue+outerHTML>/*click me', $str);
             static::assertSame($after, (new AntiXSS())->xss_clean($before), 'testing: ' . $before);
         }
     }
+
+    public function testManyDifferentAttributesInOneTag()
+    {
+        // the quoted attributes of a tag were collected with one "preg_match()" + "str_replace()" + "substr_count()"
+        // over the rest of the tag per attribute (quadratic runtime): took ~10 - 25 seconds per tag before the fix
+        // and a few milliseconds afterwards, so the time limit is very generous on purpose (CI runs with Xdebug)
+        $attributes = '';
+        for ($i = 0; $i < 30000; ++$i) {
+            $attributes .= ' a' . $i . '=""';
+        }
+
+        // "<a>" + "<img>": "_filter_attributes()" + "_decode_entity()" | "<p>": only "_decode_entity()"
+        foreach (['a', 'img', 'p'] as $tag) {
+            $str = '<' . $tag . $attributes . '>';
+            $antiXss = new AntiXSS();
+
+            $start = \microtime(true);
+            $result = $antiXss->xss_clean($str);
+            $duration = \microtime(true) - $start;
+
+            static::assertSame($str, $result, 'testing: <' . $tag . '>');
+            static::assertFalse($antiXss->isXssFound(), 'testing: <' . $tag . '>');
+            static::assertLessThan(5.0, $duration, 'testing: <' . $tag . '>');
+        }
+    }
+
+    public function testAttributesAreFoundInOnePass()
+    {
+        // harmless: an attribute was also removed from the rest of the tag (and reported as XSS)
+        $testArray = [
+            '<a href="x" data-href="x">y</a>',
+            '<img src="a.png" alt="a.png" data-src="a.png">',
+            '<img src="a.png" alt=\'the src="a.png" attribute\'>',
+            '<a title="y" title="y">z</a>',
+            // ... and the rest was glued together to a new attribute (here: "href")
+            '<a a="b" hra="b"ef="//example.com/">z</a>',
+        ];
+
+        foreach ($testArray as $str) {
+            $antiXss = new AntiXSS();
+            static::assertSame($str, $antiXss->xss_clean($str), 'testing: ' . $str);
+            static::assertFalse($antiXss->isXssFound(), 'testing: ' . $str);
+        }
+
+        $testArray = [
+            // a repeated attribute is still returned only once
+            '<a href="x" title="y" title="y">z</a>'                                                  => '<a href="x" title="y">z</a>',
+            '<img src="a.png" alt="a" alt="a" alt="a">'                                              => '<img src="a.png" alt="a">',
+            // unquoted attributes are still removed
+            '<a href="x" y=z title="y">z</a>'                                                        => '<a href="x" title="y">z</a>',
+            '<a x a="b"="c">z</a>'                                                                   => '<a  a="b">z</a>',
+            // XSS in a repeated attribute or next to another attribute is still removed
+            '<a href="javascript:alert(1)" href="javascript:alert(1)">z</a>'                         => '<a href="(1)" href="(1)">z</a>',
+            '<a a="b" hra="b"ef="&#106;avascript:alert(1)">z</a>'                                    => '<a a="b" hra="b"ef="(1)">z</a>',
+            '<p title="&#106;avascript:alert(1)" data-title="&#106;avascript:alert(1)">y</p>'        => '<p title="(1)" data-title="(1)">y</p>',
+            '<p title="x" data-x="&#106;avascript:alert(1)" data-x="&#106;avascript:alert(1)">y</p>' => '<p title="x" data-x="(1)" data-x="(1)">y</p>',
+            // ... also in a value that contains another attribute (the encoded "javascript:" was kept)
+            '<area title="x" href=\'&#106;avascript:alert(1)//title="x"y\'>'                         => '<area title="x" href=\'(1)//title="x"y\'>',
+        ];
+
+        foreach ($testArray as $before => $after) {
+            $antiXss = new AntiXSS();
+            static::assertSame($after, $antiXss->xss_clean($before), 'testing: ' . $before);
+            static::assertTrue($antiXss->isXssFound(), 'testing: ' . $before);
+        }
+    }
 }

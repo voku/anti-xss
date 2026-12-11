@@ -831,28 +831,19 @@ final class AntiXSS
             &&
             $this->_nested_clean_depth < self::MAX_NESTED_CLEAN_DEPTH
         ) {
-            $strCopy = $str;
-            $matchesTmp = [];
             // INFO: "(?<![\p{L}...])" -> an attribute name only starts at its first char, otherwise every char of a long
             //       name (or unquoted value) is a new start, that reads the rest of it (quadratic runtime without PCRE-JIT)
-            while (($matchResult = \preg_match("/[?|&]?(?<![\p{L}\d_\-\[\]])[\p{L}\d_\-\[\]]+\s*=\s*([\"'])(?<attr>[^\1]*?)\\1/u", $strCopy, $matches)) === 1) {
-                $matchesTmp[] = $matches;
-                $strCopy = \str_replace($matches[0], '', $strCopy);
+            $matchesTmp = $this->_find_quoted_attributes("[?|&]?(?<![\p{L}\d_\-\[\]])[\p{L}\d_\-\[\]]+\s*=\s*([\"'])(?<attr>[^\1]*?)\\1", 'attr', $str);
 
-                if (\substr_count($strCopy, '"') <= 1 && \substr_count($strCopy, '\'') <= 1) {
-                    break;
-                }
-            }
-
-            if ($matchResult === false) {
+            if ($matchesTmp === null) {
                 // PCRE failed: fail closed (the attributes behind the failure were not collected, so the whole tag is
                 // decoded below, like a tag without quoted attributes)
                 $this->_xss_found = true;
-            } elseif ($strCopy !== $str) {
+            } elseif ($matchesTmp !== []) {
                 $needProtection = false;
-                foreach ($matchesTmp as $matches) {
-                    if ($matches['attr'] !== '') {
-                        $urlPartClean = $this->_nested_clean((string) $matches['attr']);
+                foreach ($matchesTmp as $attr) {
+                    if ($attr !== '') {
+                        $urlPartClean = $this->_nested_clean($attr);
 
                         if ($urlPartClean !== false) {
                             $this->_xss_found = true;
@@ -861,7 +852,7 @@ final class AntiXSS
                             $urlPartClean = $this->_rawurldecode($urlPartClean);
                             $urlPartClean = \str_replace([self::PLACEHOLDER_LT, self::PLACEHOLDER_GT], ['&lt;', '&gt;'], $urlPartClean);
 
-                            $str = \str_ireplace($matches['attr'], $urlPartClean, $str);
+                            $str = \str_ireplace($attr, $urlPartClean, $str);
                         }
                     }
                 }
@@ -2021,15 +2012,11 @@ final class AntiXSS
         }
 
         if (\strpos($str, '=') !== false) {
-            $matchesTmp = [];
             // INFO: "(?<!\s)" + "(?<![\p{L}...])" -> see "_decode_entity()", the same for the whitespace before the name
-            while (\preg_match('#(?<!\s)\s*(?<![\p{L}\d_\-\[\]])[\p{L}\d_\-\[\]]+\s*=\s*(?:(["\'])(?:[^\1]*?)\\1|\\\"(?:[^"]*?)\\\")#u', $str, $matches)) {
-                $matchesTmp[] = $matches[0];
-                $str = \str_replace($matches[0], '', $str);
-
-                if (\substr_count($str, '"') <= 1 && \substr_count($str, '\'') <= 1) {
-                    break;
-                }
+            $matchesTmp = $this->_find_quoted_attributes('(?<!\s)\s*(?<![\p{L}\d_\-\[\]])[\p{L}\d_\-\[\]]+\s*=\s*(?:(["\'])(?:[^\1]*?)\\1|\\\"(?:[^"]*?)\\\")', 0, $str);
+            if ($matchesTmp === null) {
+                // PCRE failed: fail closed, the whole string is checked by the caller
+                return $str;
             }
             $out = \implode('', $matchesTmp);
         } else {
@@ -2037,6 +2024,53 @@ final class AntiXSS
         }
 
         return $out;
+    }
+
+    /**
+     * Find the quoted attributes of a html-tag in one pass over the string.
+     *
+     * <p>
+     * <br />
+     * INFO: This replaces a loop that removed every found attribute from the string via "str_replace()" and
+     *       searched again from the start ("preg_match()" + "substr_count()"), so that the whole tag was
+     *       scanned for every attribute (quadratic runtime for a tag with many different attributes).
+     * </p>
+     *
+     * @param string     $regex <p>The regex for one attribute, without delimiters.</p>
+     * @param int|string $group <p>The capture group that is returned for every attribute.</p>
+     * @param string     $str
+     *
+     * @return string[]|null
+     *                       <p>The capture group by matched string, so that a repeated attribute is returned once,
+     *                       or null if PCRE failed.</p>
+     *
+     * @phpstan-return array<string, string>|null
+     */
+    private function _find_quoted_attributes($regex, $group, $str)
+    {
+        // INFO: like the old loop, the search ends behind an attribute ("\G") if fewer than two '"' and fewer
+        //       than two "'" are left ("(*COMMIT)(*FAIL)": no match, also not from a later start): no quoted
+        //       value can follow, so the attribute regex is not tried on every char of the rest (e.g. on a
+        //       long text behind the last attribute, see "tests/fixtures/image.html")
+        static $REGEX_NO_QUOTED_VALUE_LEFT = '\G[^"\']*+(?:"[^"\']*+\'?+|\'[^"\']*+"?+)?+[^"\']*+\z(*COMMIT)(*FAIL)';
+
+        // INFO: only one string per attribute is kept, the match-arrays need ~50x the memory of the input
+        $matchesTmp = [];
+        $result = \preg_replace_callback(
+            '#' . $REGEX_NO_QUOTED_VALUE_LEFT . '|' . $regex . '#u',
+            static function ($matches) use (&$matchesTmp, $group) {
+                $matchesTmp[$matches[0]] = $matches[$group];
+
+                return '';
+            },
+            $str
+        );
+        if ($result === null) {
+            // PCRE failed (e.g. "pcre.backtrack_limit"): this must not be taken for "no more attributes"
+            return null;
+        }
+
+        return $matchesTmp;
     }
 
     /**
