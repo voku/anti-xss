@@ -4792,6 +4792,52 @@ nodeValue+outerHTML>/*click me', $str);
         }
     }
 
+    public function testPcreFailureFallbacksOfEvilAttributeRemoval()
+    {
+        $originalJit = \ini_get('pcre.jit');
+        $originalBacktrackLimit = \ini_get('pcre.backtrack_limit');
+
+        $before = '<b ' . \str_repeat('x', 5000) . ' onclick=a title="t">y</b>';
+
+        try {
+            // every regex of this method (and its fallback) needs more steps than the limit in this long tag: the
+            // attribute is removed by its name (fail closed), the "=a" behind it is no attribute without the name
+            //
+            // INFO: PHP keeps the compiled regex (with or without JIT, as "pcre.jit" was when it was compiled), so
+            //       an attribute that no other test uses makes these regexes new, and they are compiled without JIT
+            \ini_set('pcre.jit', '0');
+            \ini_set('pcre.backtrack_limit', '300');
+            $antiXss = new AntiXSS();
+            $antiXss->setReplacement('[R]');
+            $antiXss->addEvilAttributes(['data-pcre-fallback-test']);
+            static::assertSame(
+                '<b ' . \str_repeat('x', 5000) . ' [R]=a title="t">y</b>',
+                $this->invokeMethod($antiXss, '_remove_evil_attributes', [$before])
+            );
+        } finally {
+            \ini_set('pcre.jit', (string) $originalJit);
+            \ini_set('pcre.backtrack_limit', (string) $originalBacktrackLimit);
+        }
+
+        // without the limit
+        $antiXss = new AntiXSS();
+        $antiXss->setReplacement('[R]');
+        $antiXss->addEvilAttributes(['data-pcre-fallback-test']);
+        static::assertSame(
+            '<b ' . \str_repeat('x', 5000) . ' [R] title="t">y</b>',
+            $this->invokeMethod($antiXss, '_remove_evil_attributes', [$before])
+        );
+    }
+
+    public function testTagsThatAreChangedAfterTheirJavascriptCheckAreNotKeptInTheCache()
+    {
+        // the "<video" tag is not changed by its check in the 2nd pass (so it is cached), but the removal of the
+        // script-tags behind it changes it in the same pass: it is no longer in the string of the next pass
+        $antiXss = new AntiXSS();
+        static::assertSame('&lt;video ', $antiXss->xss_clean('<video </script>e=<A/'));
+        static::assertTrue($antiXss->isXssFound());
+    }
+
     /**
      * Clean a string in a separate PHP process without code coverage, for a time limit: under coverage (e.g. CI
      * with "XDEBUG_MODE=coverage", above all Xdebug 2 on PHP 7.1) the loops of the filter in PHP code run many
