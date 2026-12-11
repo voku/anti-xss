@@ -476,6 +476,9 @@ final class AntiXSS
         // declarative shadow DOM: "<template shadowrootmode=open>" can hide the rest of the page
         'shadowrootmode',
         'shadowroot',
+        // "<iframe srcdoc=...>" is a whole document in the origin of the page, in which escaped markup (e.g.
+        // "&lt;img src=x onerror&#61;...&gt;") is live again
+        'srcdoc',
         'xmlns:xdp',
         'formaction',
         'form',
@@ -1197,6 +1200,9 @@ final class AntiXSS
     
             // remove all event handler attributes ("on" + any name), also unknown / future events
             $str = $this->_remove_event_handler_attributes($str);
+
+            // remove the evil attribute "srcdoc", also outside of html-tags (e.g. '<b>" srcdoc="..."')
+            $str = $this->_remove_srcdoc_attributes($str);
 
             // remove evil attributes such as style, onclick and xmlns
             $str = $this->_remove_evil_attributes($str);
@@ -3228,6 +3234,51 @@ final class AntiXSS
         );
 
         // INFO: if PCRE fails here, too, use the terminal fallback (no markup at all)
+        return $tmp ?? $this->_failClosedNeutralize($str);
+    }
+
+    /**
+     * Remove the evil attribute "srcdoc", also where "_remove_evil_attributes()" does not look: outside of html-tags
+     * and after a ">" in a quoted attribute value.
+     *
+     * <p>
+     * <br />
+     * INFO: An iframe's "srcdoc" is a whole document in the origin of the page, in which the browser decodes escaped
+     *       markup (e.g. "&lt;img src=x onerror&#61;...&gt;") into live markup again. So the attribute is removed
+     *       wherever a browser would start an attribute name (at the start, after whitespace, "/" or a quote), e.g.
+     *       also in '<b>" srcdoc="..."', if the application prints that into '<iframe src="...">'. It is kept, if
+     *       "srcdoc" was removed from the evil attributes ("removeEvilAttributes(['srcdoc'])").
+     *
+     *       A "srcdoc" without a value directly in front of it is removed with it (e.g. "srcdoc srcdoc=x =y"),
+     *       otherwise the removal leaves a new attribute ("srcdoc =y") for the next pass. Without any value nothing
+     *       is removed (e.g. "the srcdoc attribute"). All quantifiers are possessive, so the regex runs in linear
+     *       time.
+     * </p>
+     *
+     * @param string $str
+     *
+     * @return string
+     */
+    private function _remove_srcdoc_attributes($str)
+    {
+        if (
+            \stripos($str, 'srcdoc') === false
+            ||
+            !\in_array('srcdoc', $this->_evil_attributes_regex, true)
+        ) {
+            return $str;
+        }
+
+        $replacement = $this->_replacement;
+
+        $tmp = \preg_replace_callback(
+            '#(?<=^|[\t\n\f\r /"\'])srcdoc(?:[\t\n\f\r ]++srcdoc)*+[\t\n\f\r ]*+(=[\t\n\f\r ]*+(?:"[^"]*+"?|\'[^\']*+\'?|[^\t\n\f\r >]*+))?+#i',
+            static function ($matches) use ($replacement) {
+                return isset($matches[1]) ? $replacement : $matches[0];
+            },
+            $str
+        );
+
         return $tmp ?? $this->_failClosedNeutralize($str);
     }
 

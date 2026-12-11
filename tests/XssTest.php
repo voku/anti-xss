@@ -955,7 +955,7 @@ final class XssTest extends \PHPUnit\Framework\TestCase
             '<a href="[a]java[b]script[c]:alert(1)">XXX</a>'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            => '<a href="">XXX</a>',
             '<form action="" method="post"> <input name="username" value="admin" /> <input name="password" type="password" value="secret" /> <input name="injected" value="injected" dirname="password" /> <input type="submit"> </form>'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               => '&lt;form action="" method="post"&gt; &lt;input name="username" value="admin" /&gt; &lt;input name="password" type="password" value="secret" /&gt; &lt;input name="injected" value="injected" dirname="password" /&gt; &lt;input type="submit"&gt; &lt;/form&gt;',
             '<link rel="import" href="test.svg" />'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     => '&lt;link rel="import" href="test.svg" /&gt;',
-            '<iframe srcdoc="&lt;img src&equals;x:x onerror&equals;alert&lpar;1&rpar;&gt;" />'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          => '&lt;iframe srcdoc="<img >" />',
+            '<iframe srcdoc="&lt;img src&equals;x:x onerror&equals;alert&lpar;1&rpar;&gt;" />'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          => '&lt;iframe  /&gt;',
             '<picture><source srcset="x"><img onerror="alert(1)"></picture>'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            => '<picture>&lt;source srcset="x"&gt;<img ></picture>',
             '<picture><img srcset="x" onerror="alert(1)"></picture>'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    => '<picture><img srcset="x" ></picture>',
             '<img srcset=",,,,,x" onerror="alert(1)">'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  => '<img srcset=",,,,,x" >',
@@ -1263,7 +1263,7 @@ textContent>click me!',
             '<svg></p><style><a id="</style><img src=1 onerror=alert(1)>">'                                                                    => '&lt;svg&gt;</p>&lt;style&gt;<a >">', // DOMPurify 2.0.0 bypass using mutation XSS (2019) (https://research.securitum.com/dompurify-bypass-using-mxss/)
             '<dETAILS%0aopen%0aonToGgle%0a=%0aa=prompt,a() x>'                                                                                 => "<dETAILS\nopen\n x>", // Akamai GHost XSS bypass (2018) (https://twitter.com/s0md3v/status/1056447131362324480)
 
-            '<iframe srcdoc=\'&lt;meta http-equiv="refresh" content="5;url=(link: https://www.google.com/) google.com " /&gt;&lt;script&gt;alert(document.domain + "\n\n" + document.cookie);</script>\'/>' => '&lt;iframe srcdoc=\'&lt;meta http-equiv="refresh" content="5;url=(link: https://www.google.com/) google.com " /&gt;\'/>', // MS Edge Iframe srcdoc UXSS POC (2018) (https://mobile.twitter.com/Windowsrcer/status/1071131620856320000?s=19)
+            '<iframe srcdoc=\'&lt;meta http-equiv="refresh" content="5;url=(link: https://www.google.com/) google.com " /&gt;&lt;script&gt;alert(document.domain + "\n\n" + document.cookie);</script>\'/>' => '&lt;iframe /&gt;', // MS Edge Iframe srcdoc UXSS POC (2018) (https://mobile.twitter.com/Windowsrcer/status/1071131620856320000?s=19)
 
             '%0ajavascript:`/*\"/*-->&lt;svg onload=\'/*</template></noembed></noscript></style></title></textarea></script><html onmouseover="/**/ alert()//\'">`' => "\n" . "/*\\\"/*-->&lt;svg ='/*</template></noembed>&lt;/noscript&gt;&lt;/style&gt;&lt;/title&gt;&lt;/textarea&gt;&lt;html &gt;`", // Awesome Polyglots (https://github.com/s0md3v/AwesomeXSS)
             '
@@ -1289,7 +1289,7 @@ textContent>click me!',
         $testArray = [
             '<DIV STYLE="background-image: url(&#1;javascript:alert(\'XSS\'))">'                                                      => '<DIV >',
             'If you like entities... <a href="javascript&colon;&apos;<script src=/&sol;&ETH;.pw&nvgt;</script&nvgt;&apos;">CLICK</a>' => 'If you like entities... <a href="\'⃒⃒\'">CLICK</a>', // https://twitter.com/0x6D6172696F/status/629754114084175872
-            '<iframe srcdoc="<svg onload=alert(1)&nvgt;"></iframe>'                                                                   => '&lt;iframe srcdoc="&lt;svg &gt;⃒">&lt;/iframe&gt;',
+            '<iframe srcdoc="<svg onload=alert(1)&nvgt;"></iframe>'                                                                   => '&lt;iframe &gt;&lt;/iframe&gt;',
             '<a href="javascript:&apos;<svg onload&equals;alert&lpar;1&rpar;&nvgt;&apos;">CLICK</a>'                                  => '<a href="">CLICK</a>',
         ];
 
@@ -4248,5 +4248,61 @@ nodeValue+outerHTML>/*click me', $str);
             static::assertSame($harmless, $antiXss->xss_clean($harmless), 'testing: ' . \rawurlencode($harmless));
             static::assertFalse($antiXss->isXssFound(), 'testing: ' . \rawurlencode($harmless));
         }
+    }
+
+    public function testSrcdocAttributeIsRemovedAlsoWithoutHtmlTag()
+    {
+        // printed into an attribute of an iframe (e.g. '<iframe src="...">'), the quote ends that attribute and
+        // "srcdoc" is a document in the origin of the page, in which the browser decodes the escaped markup again
+        $testArray = [
+            '<b>" srcdoc="&lt;img src=x onerror&#61;fetch(1)&gt;'                   => '<b>" ',
+            '<b>" srcdoc="&lt;svg onload&#x3d;fetch(1)&gt;'                         => '<b>" ',
+            '<b>" srcdoc="&lt;img src=x on&#101;rror=fetch(1)&gt;'                  => '<b>" ',
+            '<b>" srcdoc="&lt;scr&#105;pt&gt;fetch(1)&lt;/scr&#105;pt&gt;'          => '<b>" ',
+            '<b>"srcdoc="&lt;img src=x onerror&#61;fetch(1)&gt;'                    => '<b>"',
+            '<b>"/srcdoc="&lt;img src=x onerror&#61;fetch(1)&gt;'                   => '<b>"/',
+            '<b>\' SRCDOC = \'&lt;svg onload&#x3d;fetch(1)&gt;'                     => '<b>\' ',
+            "<b>\"\tsrcdoc\n=\n\"&lt;img src=x onerror&#61;fetch(1)&gt;\" title=\"" => "<b>\"\t title=\"",
+            'x srcdoc=&lt;scr&#105;pt&gt;fetch(1)&lt;/scr&#105;pt&gt; <b>'          => 'x  <b>',
+            'srcdoc="&lt;img src=x onerror&#61;fetch(1)&gt;" <b>'                   => ' <b>',
+            // a "srcdoc" without a value in front of the removed attribute must not get the value after it
+            '<b>" srcdoc srcdoc="x" ="&lt;img src=x onerror&#61;fetch(1)&gt;'       => '<b>"  ="&lt;img src=x onerror&#61;fetch(1)&gt;',
+            // inside of a html-tag, also after a ">" in a quoted attribute value
+            '<b title="1" srcdoc=&lt;img/src/onerror&#61;fetch(1)&gt; >x</b>'       => '<b title="1"  >x</b>',
+            '<b title=">" srcdoc="&lt;img src=x onerror&#61;fetch(1)&gt;">x</b>'    => '<b title=">" >x</b>',
+            '<iframe srcdoc=x></iframe>Hello world'                                 => '&lt;iframe &gt;&lt;/iframe&gt;Hello world',
+        ];
+
+        foreach ($testArray as $before => $after) {
+            $antiXss = new AntiXSS();
+            static::assertSame($after, $antiXss->xss_clean($before), 'testing: ' . $before);
+            static::assertTrue($antiXss->isXssFound(), 'testing: ' . $before);
+        }
+
+        // an allowed iframe loses the attribute, too
+        $antiXss = new AntiXSS();
+        $antiXss->removeEvilHtmlTags(['iframe']);
+        static::assertSame('<iframe ></iframe>', $antiXss->xss_clean('<iframe srcdoc=&lt;img/src/onerror&#61;fetch(1)&gt;></iframe>'));
+        static::assertTrue($antiXss->isXssFound());
+
+        // no false-positive for "srcdoc" without a value, or where no attribute name can start
+        $harmless = [
+            'see the srcdoc attribute <b>x</b>',
+            '<b>srcdoc</b> = "x"',
+            '<p>a=srcdoc=b</p>',
+            '<p>https://example.com/?a=1&srcdoc=2</p>',
+        ];
+
+        foreach ($harmless as $str) {
+            $antiXss = new AntiXSS();
+            static::assertSame($str, $antiXss->xss_clean($str), 'testing: ' . $str);
+            static::assertFalse($antiXss->isXssFound(), 'testing: ' . $str);
+        }
+
+        // "srcdoc" is an evil attribute, so it can be allowed again
+        $antiXss = new AntiXSS();
+        $antiXss->removeEvilAttributes(['srcdoc']);
+        static::assertSame('<b>" srcdoc="x', $antiXss->xss_clean('<b>" srcdoc="x'));
+        static::assertFalse($antiXss->isXssFound());
     }
 }

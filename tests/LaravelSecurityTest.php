@@ -143,7 +143,7 @@ final class LaravelSecurityTest extends \PHPUnit\Framework\TestCase
             ],
             [
                 '<iframe/srcdoc=\'&lt;iframe&sol;onload&equals;confirm(&sol;&iexcl;&hearts;&xcup;&sol;)&gt;\'>',
-                '&lt;iframe/srcdoc=\'&lt;iframe/[removed]&gt;\'>',
+                '&lt;iframe/[removed]&gt;',
             ],
             [
                 '<meta/http-equiv="refresh"/content="0;url=javascript&Tab;:&Tab;void(alert(0))?0:0,0,prompt(0)">',

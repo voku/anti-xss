@@ -22,6 +22,10 @@ use voku\helper\AntiXSS;
  * Regenerated again (72 of 2000 results changed, all reviewed): a "<" as the last char of the result is encoded
  * ("&lt;") and reported as XSS, see "XssTest::testLessThanAtTheEndIsEncoded()".
  *
+ * Regenerated for the removal of the "srcdoc"-attribute (83 of 2000 results changed, all reviewed): "srcdoc=" and
+ * its value are removed inside of tags (like every evil attribute) and wherever an attribute name can start (at the
+ * start, after whitespace, "/" or a quote), so e.g. ":srcdoc=" and "&lt;srcdoc=" in text are kept.
+ *
  * Regenerate the fixture (only for intended changes): ANTI_XSS_UPDATE_CORPUS=1 php vendor/bin/phpunit tests/DifferentialCorpusTest.php
  *
  * @internal
