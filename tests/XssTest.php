@@ -2689,6 +2689,50 @@ nodeValue+outerHTML>/*click me', $str);
     }
 
     /**
+     * "_decode_entity()" collects the quoted attributes of a tag in a loop. A value that is longer than the
+     * "pcre.backtrack_limit" lets that "preg_match()" fail, and this must not be taken for "no more attributes":
+     * before, the attributes behind such a value were never decoded, so that an entity-encoded "javascript:" was
+     * returned unchanged and was not reported as XSS (with the stock limit of 1000000: a value of about 1 MB).
+     *
+     * INFO: a moderate limit keeps the input small, the first length is the control below the limit
+     */
+    public function testAttributesBehindValueLongerThanBacktrackLimitAreDecoded()
+    {
+        $backtrackLimit = 10000;
+        $originalBacktrackLimit = \ini_get('pcre.backtrack_limit');
+
+        foreach (['"', '\''] as $quote) {
+            foreach ([$backtrackLimit - 100, $backtrackLimit + 100] as $length) {
+                $before = \str_replace(
+                    '"',
+                    $quote,
+                    '<area shape="default" title="' . \str_repeat('x', $length) . '" href="&#106;avascript:alert`1`">'
+                );
+                $message = 'quote: ' . $quote . ', length: ' . $length;
+
+                try {
+                    \ini_set('pcre.backtrack_limit', (string) $backtrackLimit);
+
+                    $antiXss = new AntiXSS();
+                    $after = $antiXss->xss_clean($before);
+                } finally {
+                    if ($originalBacktrackLimit !== false) {
+                        \ini_set('pcre.backtrack_limit', (string) $originalBacktrackLimit);
+                    }
+                }
+
+                static::assertTrue($antiXss->isXssFound(), $message);
+                static::assertNotSame($before, $after, $message);
+                // INFO: decoded like in the browser, so this does not depend on which step removed it
+                static::assertFalse(
+                    \stripos(\html_entity_decode($after, \ENT_QUOTES | \ENT_HTML5, 'UTF-8'), 'javascript:') !== false,
+                    $message
+                );
+            }
+        }
+    }
+
+    /**
      * Direct unit coverage of the "fail closed, never fail open" helpers used when
      * the regex-based removal in "_remove_disallowed_javascript()" /
      * "_remove_evil_attributes()" cannot run at all (e.g. "pcre.backtrack_limit"
