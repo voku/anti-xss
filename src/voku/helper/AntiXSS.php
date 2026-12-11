@@ -1015,7 +1015,7 @@ final class AntiXSS
         }
 
         // remove the BOM from UTF-8 / UTF-16 / UTF-32 strings
-        $str = UTF8::remove_bom($str);
+        $str = $this->_remove_bom($str);
 
         // replace the diamond question mark (�) and invalid-UTF8 chars
         $str = UTF8::replace_diamond_question_mark($str, '');
@@ -1087,6 +1087,62 @@ final class AntiXSS
         }
         
         return $str;
+    }
+
+    /**
+     * Remove the BOM from UTF-8 / UTF-16 / UTF-32 strings, like "UTF8::remove_bom($str)", but repeated until there
+     * is no BOM at the start of the string anymore, in linear time.
+     *
+     * <p>
+     * <br />
+     * INFO: The vendor method removes every kind of BOM only once per call, so that a run of e.g. "ï»¿" (the UTF-8
+     *       BOM read as "WINDOWS-1252", no other step removes these chars) needed one (full) pass of "xss_clean()"
+     *       per BOM, and again one per BOM in every nested clean of an attribute value. Here the same list is
+     *       used in the same order, but only an offset is moved (no PCRE, the string is copied once).
+     * </p>
+     *
+     * @param string $str
+     *
+     * @return string
+     */
+    private function _remove_bom($str)
+    {
+        // INFO: the list of "UTF8::remove_bom()" (it's private there)
+        static $BOMS = [
+            "\xEF\xBB\xBF", // UTF-8 BOM
+            "\xC3\xAF\xC2\xBB\xC2\xBF", // UTF-8 BOM as "WINDOWS-1252"
+            "\x00\x00\xFE\xFF", // UTF-32 (BE) BOM
+            "  \xC3\xBE\xC3\xBF", // UTF-32 (BE) BOM as "WINDOWS-1252"
+            "\xFF\xFE\x00\x00", // UTF-32 (LE) BOM
+            "\xC3\xBF\xC3\xBE  ", // UTF-32 (LE) BOM as "WINDOWS-1252"
+            "\xFE\xFF", // UTF-16 (BE) BOM
+            "\xC3\xBE\xC3\xBF", // UTF-16 (BE) BOM as "WINDOWS-1252"
+            "\xFF\xFE", // UTF-16 (LE) BOM
+            "\xC3\xBF\xC3\xBE", // UTF-16 (LE) BOM as "WINDOWS-1252"
+        ];
+
+        $length = \strlen($str);
+        $offset = 0;
+        do {
+            $offsetBefore = $offset;
+
+            foreach ($BOMS as $bom) {
+                $bomLength = \strlen($bom);
+                if (
+                    $offset + $bomLength <= $length
+                    &&
+                    \substr_compare($str, $bom, $offset, $bomLength) === 0
+                ) {
+                    $offset += $bomLength;
+                }
+            }
+        } while ($offset !== $offsetBefore);
+
+        if ($offset === 0) {
+            return $str;
+        }
+
+        return (string) \substr($str, $offset);
     }
 
     /**

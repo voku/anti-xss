@@ -31,6 +31,89 @@ final class XssTest extends \PHPUnit\Framework\TestCase
         }
     }
 
+    public function testRunOfLeadingBomsIsRemovedInOnePass()
+    {
+        // "UTF8::remove_bom()" removes only one BOM of each kind per call: a run of them needed one (full) pass per
+        // BOM (100 of them: RuntimeException), and the passes multiplied in nested attribute values
+        $boms = [
+            "\xC3\xAF\xC2\xBB\xC2\xBF", // UTF-8 BOM as "WINDOWS-1252"
+            "  \xC3\xBE\xC3\xBF", // UTF-32 (BE) BOM as "WINDOWS-1252"
+            "\xC3\xBE\xC3\xBF", // UTF-16 (BE) BOM as "WINDOWS-1252"
+            "\xC3\xBF\xC3\xBE", // UTF-16 (LE) BOM as "WINDOWS-1252"
+        ];
+
+        // the same BOM again and again + all of them, also in the reversed order of "UTF8::remove_bom()"
+        $chains = $boms;
+        $chains[] = \implode('', $boms);
+        $chains[] = \implode('', \array_reverse($boms));
+
+        foreach ($chains as $chain) {
+            $run = \str_repeat($chain, 150);
+
+            // harmless: nothing is changed
+            foreach ([$run, $run . 'hello <b>world</b>', '<i title="' . $run . 'hello">world</i>'] as $input) {
+                $antiXss = new AntiXSS();
+                static::assertSame($input, $antiXss->xss_clean($input), 'testing: ' . $input);
+                static::assertFalse($antiXss->isXssFound(), 'testing: ' . $input);
+            }
+
+            // only the leading BOMs are removed
+            $antiXss = new AntiXSS();
+            static::assertSame('hello' . $run, $antiXss->xss_clean($run . '<script>alert(1)</script>hello' . $run));
+            static::assertTrue($antiXss->isXssFound());
+        }
+    }
+
+    public function testRemoveBomIsTheVendorMethodRepeatedUntilNothingChanges()
+    {
+        $method = new \ReflectionMethod(AntiXSS::class, '_remove_bom');
+        if (\PHP_VERSION_ID < 80100) {
+            $method->setAccessible(true);
+        }
+        $antiXss = new AntiXSS();
+
+        $parts = [
+            "\xEF\xBB\xBF", // UTF-8 BOM
+            "\xC3\xAF\xC2\xBB\xC2\xBF", // UTF-8 BOM as "WINDOWS-1252"
+            "\x00\x00\xFE\xFF", // UTF-32 (BE) BOM
+            "  \xC3\xBE\xC3\xBF", // UTF-32 (BE) BOM as "WINDOWS-1252"
+            "\xFF\xFE\x00\x00", // UTF-32 (LE) BOM
+            "\xC3\xBF\xC3\xBE  ", // UTF-32 (LE) BOM as "WINDOWS-1252"
+            "\xFE\xFF", // UTF-16 (BE) BOM
+            "\xC3\xBE\xC3\xBF", // UTF-16 (BE) BOM as "WINDOWS-1252"
+            "\xFF\xFE", // UTF-16 (LE) BOM
+            "\xC3\xBF\xC3\xBE", // UTF-16 (LE) BOM as "WINDOWS-1252"
+            // no BOM
+            '',
+            ' ',
+            "\x00",
+            "\xC3",
+            'a',
+        ];
+
+        foreach ($parts as $first) {
+            foreach ($parts as $second) {
+                foreach ($parts as $third) {
+                    foreach (['', 'a', $first] as $fourth) {
+                        $str = $first . $second . $third . $fourth;
+
+                        $expected = $str;
+                        do {
+                            $expectedBefore = $expected;
+                            $expected = UTF8::remove_bom($expected);
+                        } while ($expectedBefore !== $expected);
+
+                        static::assertSame($expected, $method->invoke($antiXss, $str), 'testing: ' . \bin2hex($str));
+                    }
+                }
+            }
+        }
+
+        static::assertSame('', $method->invoke($antiXss, ''));
+        static::assertSame('a' . $parts[1], $method->invoke($antiXss, 'a' . $parts[1]));
+        static::assertSame('a', $method->invoke($antiXss, \str_repeat($parts[1] . $parts[9], 50000) . 'a'));
+    }
+
     public function testEvilTagFollowedByNonSpaceWhitespaceIsEncoded()
     {
         $tags = ['style', 'svg', 'math', 'frameset', 'STYLE'];
