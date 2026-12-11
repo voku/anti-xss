@@ -3317,6 +3317,50 @@ nodeValue+outerHTML>/*click me', $str);
         }
     }
 
+    public function testNestedStringsDoNotMultiplyTheRuntime()
+    {
+        // every pass of the main loop in "_do()" only removes one layer of e.g. "windowwindow.location.location"
+        // but runs all filters on the whole string: 98 layers needed 100 passes (~12 seconds for this input)
+        $images = \str_repeat('<img src="a.png">' . "\n", 2000);
+        $antiXss = new AntiXSS();
+        $start = \microtime(true);
+        $output = $antiXss->xss_clean(
+            $images . \str_repeat('window', 98) . 'window.location' . \str_repeat('.location', 98)
+        );
+        $duration = \microtime(true) - $start;
+        static::assertLessThan(5.0, $duration);
+        static::assertTrue($antiXss->isXssFound());
+        static::assertFalse(\strpos($output, '<'));
+
+        // the same for other filters; more than 100 layers did throw a "non-converging sanitization loop"-exception
+        $evalNested = \str_repeat('eval(', 150) . \str_repeat(')', 150);
+        foreach ([
+            \str_repeat('window', 150) . 'window.location' . \str_repeat('.location', 150),
+            \str_repeat('e', 150) . 'expression(' . \str_repeat('xpression(', 150),
+            \str_repeat('d', 150) . 'data:base64,' . \str_repeat('ata:base64,', 150),
+            \str_repeat("javascrip'", 150) . "javascript:'" . \str_repeat("t:'", 150),
+            \str_repeat('(d', 150) . '(document).cookie' . \str_repeat('ocument).cookie ', 150),
+            $evalNested,
+            // no filter runs on the result anymore, so it must not contain something that only the fallback
+            // creates: "onmouseover=", "&lt;script&gt;" or one more layer of "%%:3A3A" per "_do()"-call
+            'x on:mouseover=print() ' . $evalNested,
+            '<scr:ipt>print()</scr:ipt>on&#58;mouseover&equals;print() ' . $evalNested,
+            $evalNested . \str_repeat('%', 150) . ':' . \str_repeat('3A', 150),
+        ] as $nested) {
+            $antiXss = new AntiXSS();
+            $output = $antiXss->xss_clean('<b>x</b>' . $nested);
+            static::assertTrue($antiXss->isXssFound(), 'tested: ' . $nested);
+            // only plain text is kept ("fail closed"): no tag, no attribute, no character reference, no URL scheme
+            static::assertSame(\strlen($output), \strcspn($output, '<>"\'&=:'), 'tested: ' . $nested);
+            static::assertSame('bx/b', \substr($output, 0, 4), 'tested: ' . $nested);
+        }
+
+        // a few layers are still removed like before
+        $antiXss = new AntiXSS();
+        static::assertSame('<b>x</b>', $antiXss->xss_clean('<b>x</b>windowwindowwindow.location.location.location'));
+        static::assertTrue($antiXss->isXssFound());
+    }
+
     /**
      * Call protected/private method of a class.
      *

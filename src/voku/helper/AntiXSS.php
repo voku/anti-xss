@@ -39,6 +39,16 @@ final class AntiXSS
     private const MAX_SANITIZATION_PASSES = 100;
 
     /**
+     * Max. passes of the main loop in "_do()" for one "xss_clean()"-call.
+     *
+     * INFO: every pass runs all filters on the whole string, and crafted input can be built to lose only one
+     *       layer per pass (e.g. "windowwindow.location.location"), so without a (low) limit ~1 KB of nesting
+     *       multiplies the runtime of the whole string by 100; of input that needs more passes only plain text
+     *       is kept, see "_failClosedPlainText()"
+     */
+    private const MAX_MAIN_LOOP_PASSES = 10;
+
+    /**
      * Max. depth of nested "xss_clean()"-calls (via a clone) for attribute values.
      *
      * INFO: without a limit the runtime is exponential in the nesting depth of crafted input
@@ -594,6 +604,13 @@ final class AntiXSS
     private $_cache_js_removal_unchanged_tags;
 
     /**
+     * Passes of the main loop in "_do()" since the start of the current "xss_clean()"-call.
+     *
+     * @var int
+     */
+    private $_main_loop_passes = 0;
+
+    /**
      * @var string
      */
     private $_cache_evil_attributes_regex_string = '';
@@ -1047,9 +1064,13 @@ final class AntiXSS
         $str_backup = $str;
         
         // process
-        $iterations = 0;
         do {
-            $this->_guardAgainstNonConvergingLoop($iterations, __METHOD__);
+            // too many passes (e.g. nested strings, where every pass only removes one layer): fail closed
+            if (++$this->_main_loop_passes > self::MAX_MAIN_LOOP_PASSES) {
+                $str = $this->_failClosedPlainText($str);
+
+                break;
+            }
 
             // backup the string (for the loop)
             $str_backup_loop = $str;
@@ -2377,6 +2398,33 @@ final class AntiXSS
         $str = \htmlspecialchars($str, \ENT_QUOTES | \ENT_SUBSTITUTE | \ENT_HTML401, 'UTF-8', true);
 
         return $str;
+    }
+
+    /**
+     * The fail-closed fallback, if a string is still not clean after "MAX_MAIN_LOOP_PASSES" passes of the main loop
+     * in "_do()": only plain text is kept. It does not use PCRE.
+     *
+     * <p>
+     * <br />
+     * INFO: "_failClosedNeutralize()" alone is not enough here, because no filter runs on its result anymore: it
+     *       decodes character references and removes e.g. ":", so that "on:click=" would be returned as "onclick="
+     *       (an event handler in an unquoted attribute value) and "<scr:ipt>" as "&lt;script&gt;" (a tag again in
+     *       e.g. a "srcdoc"-attribute). So the chars it encodes are removed here and "=" too: the result has no "<",
+     *       ">", '"', "'", "&", "=", ":", "+" and no control chars, also not as character reference.
+     * </p>
+     *
+     * @param string $str
+     *
+     * @return string
+     */
+    private function _failClosedPlainText($str)
+    {
+        // INFO: every "&" in the neutralized string is the start of one of these character references
+        return \str_replace(
+            ['&lt;', '&gt;', '&quot;', '&#039;', '&amp;', '='],
+            '',
+            $this->_failClosedNeutralize($str)
+        );
     }
 
     /**
@@ -4082,12 +4130,19 @@ final class AntiXSS
 
         // process
         $this->_script_tag_removal_passes = 0;
+        $this->_main_loop_passes = 0;
         $iterations = 0;
         do {
             $this->_guardAgainstNonConvergingLoop($iterations, __METHOD__);
             $old_str = $str;
             $str = $this->_do($str);
-        } while ($old_str !== $str);
+        } while (
+            $old_str !== $str
+            &&
+            // INFO: otherwise only plain text is left ("_failClosedPlainText()"), and "_do()" would just decode
+            //       it again and again (e.g. one layer of "%%:3A3A" per call)
+            $this->_main_loop_passes <= self::MAX_MAIN_LOOP_PASSES
+        );
 
         // A raw ESC byte is removed by the cleaning above, but on pages decoded as ISO-2022-JP the browser
         // also drops its escape sequences ("ESC ( B", "ESC ( J", "ESC ( I", "ESC $ @", "ESC $ B"), so that e.g.
