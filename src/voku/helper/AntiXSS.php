@@ -3285,6 +3285,10 @@ final class AntiXSS
      * <br />
      * INFO: All quantifiers are possessive and the names end at a quote, so the regex runs in linear time. If
      *       PCRE still fails, "_failClosedNeutralize()" is used (the same terminal fallback as everywhere else).
+     *
+     *       An allowed event handler is not matched at all (instead of matched and kept): where a tag or a value
+     *       starts is not known here, so what looks like its value can be anything, e.g. the rest of the tag in
+     *       '<p title=\' onabort="\' onfoo=...>'. This way, the other event handlers in there are still removed.
      * </p>
      *
      * @param string $str
@@ -3293,13 +3297,21 @@ final class AntiXSS
      */
     private function _remove_event_handler_attributes_fail_closed($str)
     {
-        $allowed = $this->_allowed_on_event_attributes;
         $replacement = $this->_replacement;
 
+        $notAllowed = '';
+        if ($this->_allowed_on_event_attributes !== []) {
+            $allowed = [];
+            foreach (\array_keys($this->_allowed_on_event_attributes) as $name) {
+                $allowed[] = \preg_quote((string) $name, '#');
+            }
+            $notAllowed = '(?!(?:' . \implode('|', $allowed) . ')(?![a-z]))';
+        }
+
         $tmp = \preg_replace_callback(
-            '#(?<=[\t\n\f\r /"\'])(' . $this->_get_structural_attribute_names_regex() . ')[\t\n\f\r ]*+=[\t\n\f\r ]*+(?:"[^"]*+"?|\'[^\']*+\'?|[^\t\n\f\r >]*+)#i',
-            static function ($matches) use ($allowed, $replacement) {
-                return isset($allowed[\strtolower($matches[1])]) ? $matches[0] : $replacement;
+            '#(?<=[\t\n\f\r /"\'])' . $notAllowed . '(?:' . $this->_get_structural_attribute_names_regex() . ')[\t\n\f\r ]*+=[\t\n\f\r ]*+(?:"[^"]*+"?|\'[^\']*+\'?|[^\t\n\f\r >]*+)#i',
+            static function () use ($replacement) {
+                return $replacement;
             },
             $str
         );

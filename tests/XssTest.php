@@ -472,6 +472,38 @@ final class XssTest extends \PHPUnit\Framework\TestCase
         }
     }
 
+    public function testAllowedEventDoesNotHideOtherEventsFromTheFallback()
+    {
+        // more than 10000 event handlers: the conservative fallback of the structural event handler filter is used,
+        // and 'onabort="' (text inside of the title) must not keep the rest of the tag as "its value"
+        $testArray = [
+            '<p title=\' onabort="\' ongesturestart=print() ' . \str_repeat('onx=1 ', 10001) . '>x</p>',
+            '<p title=" ONABORT = \'" ongesturestart=print() ' . \str_repeat('onx=1 ', 10001) . '>x</p>',
+            '<p title=\' onabort="\'' . \str_repeat('><b ongesturestart=print()', 10001) . '>x</p>',
+        ];
+
+        foreach ($testArray as $before) {
+            $antiXss = new AntiXSS();
+            $antiXss->removeNeverAllowedOnEventsAfterwards(['onAbort']); // allow
+
+            $after = $antiXss->xss_clean($before);
+
+            static::assertFalse(\stripos($after, 'ongesturestart'), 'testing: ' . \substr($before, 0, 50));
+            static::assertFalse(\stripos($after, 'onx='), 'testing: ' . \substr($before, 0, 50));
+            static::assertNotFalse(\stripos($after, 'onabort'), 'testing: ' . \substr($before, 0, 50));
+            static::assertTrue($antiXss->isXssFound(), 'testing: ' . \substr($before, 0, 50));
+        }
+
+        // the allowed event itself is still kept by the fallback, but not a longer name that only starts with it
+        $antiXss = new AntiXSS();
+        $antiXss->removeNeverAllowedOnEventsAfterwards(['onAbort']); // allow
+
+        static::assertSame(
+            '<x ' . \str_repeat(' ', 10001) . 'onabort=1 OnAbort = 2 >',
+            $antiXss->xss_clean('<x ' . \str_repeat('onfoo=1 ', 10001) . 'onabort=1 OnAbort = 2 onabortx=3>')
+        );
+    }
+
     public function testCustomNeverAllowedOnEventsAfterwards()
     {
         $antiXss = new AntiXSS();
