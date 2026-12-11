@@ -1111,6 +1111,23 @@ final class AntiXSS
         // remove the BOM from UTF-8 / UTF-16 / UTF-32 strings
         $str = $this->_remove_bom($str);
 
+        // check an evil tag with a non-ASCII XML namespace prefix as "<x:...>": on XHTML pages nearly every non-ASCII
+        // char is allowed in a prefix, but the rules below only know letters and numbers, and the next steps remove
+        // some of these chars (e.g. U+200C, U+FFFD) or replace them by a space (e.g. U+1680, U+FFA0), so that e.g.
+        // "<x\u{1680}:script>" was checked as "<x :script>", but returned as it is
+        //
+        // INFO: the regex works on bytes (the string can still contain invalid UTF-8) and a prefix can not contain
+        //       "<", so no part of the string is scanned for a prefix more than once; other prefixed tags (e.g.
+        //       "<é:p>" or "<é:scripts>") are not changed
+        if (\strpos($str, ':') !== false) {
+            $tmp = \preg_replace(
+                '#<(/?)(?=[a-zA-Z0-9_.-]*+[\x80-\xFF])(?![0-9.-])[a-zA-Z0-9_.\x80-\xFF-]++:(?=(?:' . \implode('|', $this->_evil_html_tags) . ')(?![a-zA-Z0-9_.:\x80-\xFF-]))#',
+                '<$1x:',
+                $str
+            );
+            $str = $tmp ?? $this->_failClosedNeutralize($str);
+        }
+
         // terminate numeric character references without ";" (e.g. "&#x3a" or "&#58"), before the next steps
         // remove or decode the chars after it, otherwise e.g. "&#x3a%0bfetch(1)" would become "&#x3afetch(1)"
         // here (U+3AFE), but "javascript:%0bfetch(1)" in the browser

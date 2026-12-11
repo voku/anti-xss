@@ -4149,4 +4149,36 @@ nodeValue+outerHTML>/*click me', $str);
             static::assertFalse($antiXss->isXssFound(), 'testing: ' . $input);
         }
     }
+
+    public function testXhtmlEvilTagsWithNonAsciiNamespacePrefix()
+    {
+        // name chars for the XML parser of an XHTML page, which are replaced by a space (U+1680, U+FFA0), removed
+        // (U+200C, U+FFFD, invalid UTF-8) or no letters / numbers (U+00B7, U+0301, U+180E) in the checked string
+        $prefixes = ["x\u{1680}", "x\u{FFA0}", "\u{1680}", "\u{200C}", "\u{FFFD}", "\xFF", "x\u{B7}", "x\u{0301}", "x\u{180E}"];
+        foreach ($prefixes as $prefix) {
+            foreach (['script', 'iframe', 'style'] as $tag) {
+                $html = '<' . $prefix . ':' . $tag . ' xmlns:' . $prefix . '="http://www.w3.org/1999/xhtml">x</' . $prefix . ':' . $tag . '>';
+                $antiXss = new AntiXSS();
+                static::assertFalse(\strpos($antiXss->xss_clean($html), '<'), 'testing: ' . $html);
+                static::assertTrue($antiXss->isXssFound(), 'testing: ' . $html);
+            }
+
+            // no false-positive for harmless prefixed tags
+            foreach (['p', 'scripts', 'Style'] as $tag) {
+                $html = '<' . $prefix . ':' . $tag . '>ok</' . $prefix . ':' . $tag . '>';
+                $antiXss = new AntiXSS();
+                static::assertSame($html, $antiXss->xss_clean($html), 'testing: ' . $html);
+                static::assertFalse($antiXss->isXssFound(), 'testing: ' . $html);
+            }
+        }
+
+        // ... and they are kept as they are next to an evil tag
+        $antiXss = new AntiXSS();
+        static::assertSame('<é·:scripts>ok</é·:scripts>', $antiXss->xss_clean('<é·:scripts>ok</é·:scripts><é·:script>x</é·:script>'));
+        static::assertTrue($antiXss->isXssFound());
+
+        // no XML name (it starts with a number), so the text is kept
+        $antiXss = new AntiXSS();
+        static::assertSame('Temperatur &lt;30°:style A, sonst B', $antiXss->xss_clean('Temperatur <30°:style A, sonst B'));
+    }
 }
