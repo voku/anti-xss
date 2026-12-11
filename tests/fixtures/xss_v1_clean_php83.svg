@@ -19,15 +19,13 @@
     <a xlink="http://www.w3.org/1999/xlink"href="(87)">test
     </a>
     <animation  />
-    <animation 
-        xmlns='http://www.w3.org/2000/svg' &gt;&lt;/svg&gt;" />
+    <animation  />
     <set attributeName="" to="alert&#40;89&#41;" />
     <animate attributeName="" to="alert&#40;89&#41;" />
     <handler xmlns:ev="http://www.w3.org/2001/xml-events" ev:event="load">alert&#40;94&#41;
 
     </handler>
-    <image 
-            xmlns='http://www.w3.org/2000/svg' &gt;&lt;/svg&gt;" />
+    <image  />
     <foreignObject  />
     <foreignObject  />
     <feImage>

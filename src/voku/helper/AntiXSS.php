@@ -712,6 +712,14 @@ final class AntiXSS
     private $_cache_can_short_circuit_evil_attributes = true;
 
     /**
+     * The "_evil_attributes_regex" entries that are a plain attribute name and not a regex (lowercase name => true),
+     * so that "_remove_event_handler_attributes()" can find them with the rules of the HTML tokenizer, too.
+     *
+     * @var array<string, true>
+     */
+    private $_cache_evil_attributes_names = [];
+
+    /**
      * Event handler attributes that were explicitly allowed via "removeNeverAllowedOnEventsAfterwards()"
      * (lowercase name => true), so that "_remove_event_handler_attributes()" keeps them, too.
      *
@@ -1198,7 +1206,8 @@ final class AntiXSS
             // remove strings that are never allowed
             $str = $this->_do_callback_outside_of_pre_and_code_tags($str, [$this, '_do_never_allowed']);
     
-            // remove all event handler attributes ("on" + any name), also unknown / future events
+            // remove all event handler attributes ("on" + any name), also unknown / future events, and the evil
+            // attributes (e.g. "style") of every possible start tag
             $str = $this->_remove_event_handler_attributes($str);
 
             // remove the evil attribute "srcdoc", also outside of html-tags (e.g. '<b>" srcdoc="..."')
@@ -2333,6 +2342,15 @@ final class AntiXSS
 
         $this->_cache_can_short_circuit_evil_attributes = $canShortCircuit;
         $this->_cache_evil_attributes_quick_checks = \array_values(\array_unique($quickChecks));
+
+        // INFO: without PCRE, so that the names are also known if PCRE fails
+        $this->_cache_evil_attributes_names = [];
+        foreach ($this->_evil_attributes_regex as $attribute) {
+            $attribute = \strtolower($attribute);
+            if ($attribute !== '' && \strspn($attribute, 'abcdefghijklmnopqrstuvwxyz0123456789:_-') === \strlen($attribute)) {
+                $this->_cache_evil_attributes_names[$attribute] = true;
+            }
+        }
     }
 
     /**
@@ -3032,7 +3050,8 @@ final class AntiXSS
 
     /**
      * Remove every attribute whose name starts with "on" (e.g. "onclick", but also event handlers that are not
-     * on the "_never_allowed_on_events_afterwards" list, like "ongesturestart" or events that browsers add later).
+     * on the "_never_allowed_on_events_afterwards" list, like "ongesturestart" or events that browsers add later)
+     * and every evil attribute that is a plain name (e.g. "style", see "_evil_attributes_regex").
      *
      * <p>
      * <br />
@@ -3058,18 +3077,20 @@ final class AntiXSS
     private function _remove_event_handler_attributes($str)
     {
         // quick check: an attribute name starts after whitespace, "/" or a quote (after a quoted value), and an event
-        // handler attribute is "on" + ASCII letters + optional whitespace + "=" (without a value it does nothing)
+        // handler attribute is "on" + ASCII letters + optional whitespace + "=" (without a value it does nothing);
+        // the same applies to the evil attributes
         //
         // INFO: only "0" (no match) skips the scan; if PCRE fails ("false"), the scan runs ("fail closed"), it does
         //       not use PCRE itself
         if (
             \strpos($str, '<') === false
             ||
-            \preg_match('#[\t\n\f\r /"\']on[a-z]++[\t\n\f\r ]*+=#i', $str) === 0
+            \preg_match('#[\t\n\f\r /"\'](?:' . $this->_get_structural_attribute_names_regex() . ')[\t\n\f\r ]*+=#i', $str) === 0
         ) {
             return $str;
         }
 
+        $evilNames = $this->_cache_evil_attributes_names;
         $length = \strlen($str);
         $whitespace = " \t\n\f\r";
         $budget = 8 * $length + 4096;
@@ -3144,6 +3165,8 @@ final class AntiXSS
                 $equalsSign = $i;
                 ++$i;
                 $i += \strspn($str, $whitespace, $i);
+                $valueStart = $i;
+                $closingQuote = null;
                 if ($i >= $length) {
                     $valueEnd = $length;
                 } elseif ($str[$i] === '"' || $str[$i] === '\'') {
@@ -3172,6 +3195,14 @@ final class AntiXSS
                     !isset($this->_allowed_on_event_attributes[\strtolower((string) \substr($str, $nameStart, $nameLength))])
                 ) {
                     $ranges[] = [$nameStart, $valueEnd];
+                } elseif (isset($evilNames[\strtolower((string) \substr($str, $nameStart, $nameLength))])) {
+                    // INFO: an evil attribute (e.g. "style") is also found here, if a quoted value in front of it
+                    //       contains a ">", e.g. '<p title=">" style="...">' ("_remove_evil_attributes()" only looks
+                    //       at '<[^>]+'); without a closing quote, the value ends at whitespace or ">", like there
+                    $ranges[] = [
+                        $nameStart,
+                        $closingQuote === false ? $valueStart + \strcspn($str, $whitespace . '>', $valueStart) : $valueEnd,
+                    ];
                 }
             }
         }
@@ -3207,8 +3238,20 @@ final class AntiXSS
     }
 
     /**
+     * The attribute names for "_remove_event_handler_attributes()" as regex: "on" + ASCII letters and the evil
+     * attributes that are a plain name (e.g. "style").
+     *
+     * @return string
+     */
+    private function _get_structural_attribute_names_regex()
+    {
+        return \implode('|', \array_merge(['on[a-z]++'], \array_keys($this->_cache_evil_attributes_names)));
+    }
+
+    /**
      * Conservative variant of "_remove_event_handler_attributes()" for inputs that exceed its runtime budget:
-     * remove every "on" + ASCII letters + "=" + value after whitespace, "/" or a quote, also outside of tags.
+     * remove every "on" + ASCII letters (or evil attribute name) + "=" + value after whitespace, "/" or a quote,
+     * also outside of tags.
      *
      * <p>
      * <br />
@@ -3226,7 +3269,7 @@ final class AntiXSS
         $replacement = $this->_replacement;
 
         $tmp = \preg_replace_callback(
-            '#(?<=[\t\n\f\r /"\'])(on[a-z]++)[\t\n\f\r ]*+=[\t\n\f\r ]*+(?:"[^"]*+"?|\'[^\']*+\'?|[^\t\n\f\r >]*+)#i',
+            '#(?<=[\t\n\f\r /"\'])(' . $this->_get_structural_attribute_names_regex() . ')[\t\n\f\r ]*+=[\t\n\f\r ]*+(?:"[^"]*+"?|\'[^\']*+\'?|[^\t\n\f\r >]*+)#i',
             static function ($matches) use ($allowed, $replacement) {
                 return isset($allowed[\strtolower($matches[1])]) ? $matches[0] : $replacement;
             },

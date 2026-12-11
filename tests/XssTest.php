@@ -2478,6 +2478,69 @@ nodeValue+outerHTML>/*click me', $str);
         return $tests;
     }
 
+    public function testEvilAttributesAfterGreaterThanSignInQuotedValueAreRemoved()
+    {
+        // INFO: a ">" inside of a quoted attribute value does not end the tag, so the attributes after it are
+        //       still attributes of this tag, e.g. a "style" for a full-page overlay
+        $testArray = [
+            '<a href="https://moelleken.org/"><p title=">" style="position:fixed;inset:0;z-index:99999">x</p></a>' => '<a href="https://moelleken.org/"><p title=">" >x</p></a>',
+            '<p title=\'a>b\' class="c" STYLE = \'position:fixed\'>x</p>'                                           => '<p title=\'a>b\' class="c" >x</p>',
+            '<p title=">" style=position:fixed;inset:0>x</p>'                                                       => '<p title=">" >x</p>',
+            '<p title=">"style="position:fixed">x</p>'                                                              => '<p title=">">x</p>',
+            '<p title=">" style="position:fixed" onfoo=1 style=\'inset:0\'>x</p>'                                   => '<p title=">"   >x</p>',
+            '<a 1=">" href="https://moelleken.org/" style="position:fixed;inset:0">x</a>'                           => '<a 1=">" href="https://moelleken.org/" >x</a>',
+            '<img 1=">" src="https://moelleken.org/x.png" style="position:fixed;inset:0">'                          => '<img 1=">" src="https://moelleken.org/x.png" >',
+            '<template title=">" shadowrootmode="open"><h1>x</h1></template>'                                       => '<template title=">" ><h1>x</h1></template>',
+            // without a closing quote: up to the next whitespace or ">", like without the ">" in the value before
+            '<p title=">" style="position:fixed; inset:0>x</p>'                                                     => '<p title=">"  inset:0>x</p>',
+            '<p title="-" style="position:fixed; inset:0>x</p>'                                                     => '<p title="-"  inset:0>x</p>',
+        ];
+
+        foreach ($testArray as $before => $after) {
+            $antiXss = new AntiXSS();
+            static::assertSame($after, $antiXss->xss_clean($before), 'testing: ' . $before);
+            static::assertTrue($antiXss->isXssFound(), 'testing: ' . $before);
+        }
+
+        foreach (self::antiXssPrivateStringList('_evil_attributes_regex') as $attribute) {
+            foreach ([$attribute, \strtoupper($attribute)] as $name) {
+                $antiXss = new AntiXSS();
+                static::assertSame('<foo title=">" >ok</foo>', $antiXss->xss_clean('<foo title=">" ' . $name . '="x">ok</foo>'), 'testing: ' . $name);
+                static::assertTrue($antiXss->isXssFound(), 'testing: ' . $name);
+            }
+        }
+
+        // more attributes than the scan collects: the fallback removes them, too
+        $antiXss = new AntiXSS();
+        static::assertSame(
+            \str_repeat('<p title=">" >', 10002),
+            $antiXss->xss_clean(\str_repeat('<p title=">" style="top:0">', 10002))
+        );
+        static::assertTrue($antiXss->isXssFound());
+
+        // text, attribute values and attributes without a value are kept
+        $testArray = [
+            '<p title="a > b">the writing style = terse</p>',
+            '<p title=">" lang="en">style="position:fixed"</p>',
+            '<p title="> style=position:fixed">x</p>',
+            '<p title=">" style>x</p>',
+        ];
+
+        foreach ($testArray as $harmless) {
+            $antiXss = new AntiXSS();
+            static::assertSame($harmless, $antiXss->xss_clean($harmless));
+            static::assertFalse($antiXss->isXssFound(), 'testing: ' . $harmless);
+        }
+
+        // "removeEvilAttributes()" / "addEvilAttributes()" are used for these attributes, too
+        $antiXss = (new AntiXSS())->removeEvilAttributes(['style']);
+        static::assertSame('<p title=">" style="color:red" >x</p>', $antiXss->xss_clean('<p title=">" style="color:red" shadowrootmode="open">x</p>'));
+
+        $antiXss = (new AntiXSS())->addEvilAttributes(['data-foo']);
+        static::assertSame('<p title=">" >x</p>', $antiXss->xss_clean('<p title=">" DATA-FOO="1">x</p>'));
+        static::assertTrue($antiXss->isXssFound());
+    }
+
     /**
      * @return string[]
      */
@@ -3585,7 +3648,8 @@ nodeValue+outerHTML>/*click me', $str);
         // ... also if every removal makes the next attribute (e.g. "form form=1 =2" => "form  =2")
         $antiXss = new AntiXSS();
         static::assertSame(
-            '<b ' . \str_repeat('form ', 200) . '>y</b>',
+            // INFO: the last "form" in front of the removed attribute is removed with the first " =2" behind it
+            '<b ' . \str_repeat('form ', 199) . '>y</b>',
             $antiXss->xss_clean('<b ' . \str_repeat('form ', 200) . 'form=1' . \str_repeat(' =2', 200) . '>y</b>')
         );
         static::assertTrue($antiXss->isXssFound());
@@ -3607,7 +3671,7 @@ nodeValue+outerHTML>/*click me', $str);
             '<b ' . \str_repeat('style="a b" x="2" ', 200) . '>y</b>' => '<b ' . \str_repeat(' x="2" ', 200) . '>y</b>',
             '<b ' . \str_repeat('style=">" ', 200) . '>y</b>'         => '<b ' . \str_repeat(' ', 200) . '>y</b>',
             // ... also if every removal makes the next attribute (e.g. 'style style="1" ="2"' => 'style  ="2"')
-            '<b ' . \str_repeat('style ', 200) . 'style="1"' . \str_repeat(' ="2"', 200) . '>y</b>' => '<b ' . \str_repeat('style ', 200) . '>y</b>',
+            '<b ' . \str_repeat('style ', 200) . 'style="1"' . \str_repeat(' ="2"', 200) . '>y</b>' => '<b ' . \str_repeat('style ', 199) . '>y</b>',
             '<b ' . \str_repeat('style=', 200) . 'style="1"' . \str_repeat(' "2"', 200) . '>y</b>'  => '<b ' . \str_repeat(' "2"', 200) . '>y</b>',
             // the other attributes of the tag and a style-attribute outside of a tag are still kept
             '<i lang="x" style="color:red" title=\'t\' style=\'a\' "q" class="c">x</i> style="a"' => '<i lang="x"  title=\'t\'  "q" class="c">x</i> style="a"',

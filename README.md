@@ -68,6 +68,9 @@ Scope and limits of this rule:
   that also removes `on...=` (after whitespace, `/` or a quote) in text. If PCRE fails, the scan still runs (it does
   not use PCRE).
 - `removeNeverAllowedOnEventsAfterwards(['onAbort'])` still allows `onabort` (only names that are on the list).
+- The evil attributes that are plain names (`style`, `formaction`, `shadowrootmode`, ..., but not a regex from
+  `addEvilAttributes()`) are removed by the same scan and fallback, so that a `>` inside of a quoted value does not
+  hide them, e.g. `<p title=">" style="...">`.
 
 ### If PCRE fails
 
