@@ -2687,8 +2687,11 @@ final class AntiXSS
 
                 if (\stripos($str, 'script') !== false) {
                     // INFO: US-ASCII: ¼ === <
+                    //
+                    // INFO: "(?!¼)" -> "¼" is a "\p{N}", but it also starts a tag: the prefix of one start must not
+                    //       scan over the next start (otherwise "¼a¼a¼a..." is quadratic)
                     $strTmp = \preg_replace(
-                        '#(?:%3C|¼|<)\s*(?:[\p{L}_][\p{L}\p{N}_.-]*+:)?script[^\p{L}@]+(?:[^>]*)(?:\s?/?(?:%3E|¾|>)|$)#iu',
+                        '#(?:%3C|¼|<)\s*(?:[\p{L}_](?:(?!¼)[\p{L}\p{N}_.-])*+:)?script[^\p{L}@]+(?:[^>]*)(?:\s?/?(?:%3E|¾|>)|$)#iu',
                         $this->_replacement,
                         $str
                     );
@@ -2697,8 +2700,16 @@ final class AntiXSS
 
                 if (\stripos($str, 'script') !== false) {
                     // INFO: US-ASCII: ¼ === <
+                    //
+                    // INFO: the non-letters (incl. "/") are matched once (possessive) and the prefix starts with a
+                    //       letter, because the leading "_" of a prefix are non-letters too (otherwise every "_" of
+                    //       "<____..." starts a prefix that scans the rest of the run -> quadratic)
+                    //
+                    // INFO: "(*SKIP)" -> what follows the non-letters is the same for a later "<" or "¼" inside of
+                    //       them; a "%3C" ends them, so that it stays a possible start ("(?:%3)?" is for
+                    //       "<%3Cx:script>")
                     $strTmp = \preg_replace(
-                        '#(?:%3C|¼|<)[^\p{L}@]*/*[^\p{L}@]*(?:[\p{L}_][\p{L}\p{N}_.-]*+:)?(?:script[^\p{L}@]+).*(?:%3E|¾|>)?#iUus',
+                        '#(?:%3C|¼|<)(?:(?!%3C)[^\p{L}@])*+(*SKIP)(?:%3)?(?:\p{L}(?:(?!¼)[\p{L}\p{N}_.-])*+:)?(?:script[^\p{L}@]+).*(?:%3E|¾|>)?#iUus',
                         $this->_replacement,
                         $str
                     );

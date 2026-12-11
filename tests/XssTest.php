@@ -3268,6 +3268,56 @@ nodeValue+outerHTML>/*click me', $str);
     }
 
     /**
+     * The regexes for "<script" in "_remove_disallowed_javascript()" were quadratic, if the chars in front of the
+     * (optional) XML namespace prefix could also start the prefix ("_") or if the prefix could contain a char that
+     * starts a tag itself ("¼").
+     *
+     * @return void
+     */
+    public function testDosScriptTagRegexOnRunsInFrontOfTheNamespacePrefix()
+    {
+        // INFO: "manuscripts" -> there is a "script" in the string (so that the regexes are used), but no script tag
+        $runs = [
+            '<' . \str_repeat('_', 96000),
+            '<' . \str_repeat('_1', 48000),
+            \str_repeat('¼a', 48000),
+            \str_repeat('<', 96000),
+        ];
+        foreach ($runs as $run) {
+            $start = \microtime(true);
+            (new AntiXSS())->xss_clean($run . ' manuscripts');
+            static::assertLessThan(5.0, \microtime(true) - $start, \substr($run, 0, 6));
+        }
+
+        // the same tags are still found
+        $testArray = [
+            '<_:script>alert`1`</_:script>',
+            '<_x:script>alert`1`</_x:script>',
+            '<__x1.y-z:script >alert`1`',
+            '<xⅣ:script>alert`1`</xⅣ:script>',
+            '< / x:script>alert`1`',
+            '<<< script>alert`1`',
+            '<%3C/script>alert`1`',
+            '<<%3cx:script>alert`1`',
+            '%3C_a:script%3Ealert`1`',
+            '¼script¾alert`1`',
+            '<a¼script¾alert`1`',
+            '¼a¼ /script¾alert`1`',
+        ];
+        foreach ($testArray as $xss) {
+            $antiXss = new AntiXSS();
+            static::assertFalse(\stripos($antiXss->xss_clean($xss), 'script'), $xss);
+            static::assertTrue($antiXss->isXssFound(), $xss);
+        }
+
+        foreach (['1 < 2 manuscripts', '<b>__init__</b> in the manuscripts', '<x:p>manuscripts</x:p>'] as $html) {
+            $antiXss = new AntiXSS();
+            static::assertSame($html, $antiXss->xss_clean($html));
+            static::assertFalse($antiXss->isXssFound(), $html);
+        }
+    }
+
+    /**
      * Call protected/private method of a class.
      *
      * @param object &$object    Instantiated object that we will run method on
