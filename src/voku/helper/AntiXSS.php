@@ -799,7 +799,9 @@ final class AntiXSS
         ) {
             $strCopy = $str;
             $matchesTmp = [];
-            while (($matchResult = \preg_match("/[?|&]?[\p{L}\d_\-\[\]]+\s*=\s*([\"'])(?<attr>[^\1]*?)\\1/u", $strCopy, $matches)) === 1) {
+            // INFO: "(?<![\p{L}...])" -> an attribute name only starts at its first char, otherwise every char of a long
+            //       name (or unquoted value) is a new start, that reads the rest of it (quadratic runtime without PCRE-JIT)
+            while (($matchResult = \preg_match("/[?|&]?(?<![\p{L}\d_\-\[\]])[\p{L}\d_\-\[\]]+\s*=\s*([\"'])(?<attr>[^\1]*?)\\1/u", $strCopy, $matches)) === 1) {
                 $matchesTmp[] = $matches;
                 $strCopy = \str_replace($matches[0], '', $strCopy);
 
@@ -1922,7 +1924,8 @@ final class AntiXSS
 
         if (\strpos($str, '=') !== false) {
             $matchesTmp = [];
-            while (\preg_match('#\s*[\p{L}\d_\-\[\]]+\s*=\s*(?:(["\'])(?:[^\1]*?)\\1|\\\"(?:[^"]*?)\\\")#u', $str, $matches)) {
+            // INFO: "(?<!\s)" + "(?<![\p{L}...])" -> see "_decode_entity()", the same for the whitespace before the name
+            while (\preg_match('#(?<!\s)\s*(?<![\p{L}\d_\-\[\]])[\p{L}\d_\-\[\]]+\s*=\s*(?:(["\'])(?:[^\1]*?)\\1|\\\"(?:[^"]*?)\\\")#u', $str, $matches)) {
                 $matchesTmp[] = $matches[0];
                 $str = \str_replace($matches[0], '', $str);
 

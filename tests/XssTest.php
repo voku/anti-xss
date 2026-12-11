@@ -1723,6 +1723,62 @@ nodeValue+outerHTML>/*click me', $str);
         );
     }
 
+    /**
+     * The attribute patterns of "_decode_entity()" and "_filter_attributes()" must not start at every char of a long
+     * attribute name, unquoted value or whitespace run: each start read the rest of it (quadratic runtime, > 20
+     * seconds for each of these 40 KB tags).
+     *
+     * INFO: only the PCRE interpreter is affected ("pcre.jit=0") and PHP caches compiled patterns, so this needs a
+     *       fresh process
+     *
+     * @runInSeparateProcess
+     *
+     * @preserveGlobalState disabled
+     *
+     * @return void
+     */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testAttributeRegexIsNotQuadraticWithoutPcreJit()
+    {
+        $longName = \str_repeat('x', 40000);
+        $longWhitespace = \str_repeat(' ', 40000);
+
+        $testArray = [
+            // "_decode_entity()": attribute name + unquoted attribute value
+            '<b ' . $longName . '=1>bold</b>'                  => '<b ' . $longName . '=1>bold</b>',
+            '<b title=' . $longName . ' id="1">bold</b>'       => '<b title=' . $longName . ' id="1">bold</b>',
+            // + "_filter_attributes()": attribute name + whitespace before the attribute name
+            '<a ' . $longName . '=1>bold</a>'                  => '<a >bold</a>',
+            '<a x' . $longWhitespace . 'y=1>bold</a>'          => '<a >bold</a>',
+            '<a ' . $longName . '="1">bold</a>'                => '<a ' . $longName . '="1">bold</a>',
+            '<a x' . $longWhitespace . 'y="1">bold</a>'        => '<a ' . $longWhitespace . 'y="1">bold</a>',
+            // the quoted attributes are still found from the first char of the name / of the whitespace before it
+            '<a  href="x"  title="y" data-x=1 >z</a>'          => '<a  href="x"  title="y">z</a>',
+            '<a ?x="1" xx=2 -y="2" z=\"3\">z</a>'              => '<a ?x="1" -y="2" z=\"3\">z</a>',
+            '<b x="1"y="2" z=\'3\'>x</b>'                      => '<b x="1"y="2" z=\'3\'>x</b>',
+            '<img src="a.png"  alt="é ü" width=10 height="1">' => '<img src="a.png"  alt="é ü" height="1">',
+        ];
+
+        $originalJit = \ini_get('pcre.jit');
+        \ini_set('pcre.jit', '0');
+
+        try {
+            foreach ($testArray as $before => $after) {
+                $start = \microtime(true);
+                $result = (new AntiXSS())->xss_clean($before);
+                $duration = \microtime(true) - $start;
+
+                static::assertSame($after, $result, 'testing: ' . \substr($before, 0, 50));
+                static::assertLessThan(5.0, $duration, 'testing: ' . \substr($before, 0, 50));
+            }
+        } finally {
+            if ($originalJit !== false) {
+                \ini_set('pcre.jit', (string) $originalJit);
+            }
+        }
+    }
+
     public function testUrls()
     {
         $testArray = [
