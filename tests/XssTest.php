@@ -395,6 +395,55 @@ final class XssTest extends \PHPUnit\Framework\TestCase
         static::assertTrue($antiXss->isXssFound());
     }
 
+    public function testEncodedScriptTagWithEncodedCharsInTheTagName()
+    {
+        // a browser decodes e.g. a "srcdoc"-attribute once, so that "&lt;scr&#105;pt&gt;" is a script-tag there
+        $testArray = [
+            '<b>Hello</b> &lt;script&gt;x'                                   => '<b>Hello</b> x',
+            '<b>Hello</b> &lt;scr&#105;pt&gt;x'                              => '<b>Hello</b> &gt;x',
+            '<b>Hello</b> &lt;scr&#105pt&gt;x'                               => '<b>Hello</b> &gt;x',
+            '<b>Hello</b> &lt;scr&#0073;pt&gt;x'                             => '<b>Hello</b> &gt;x',
+            '<b>Hello</b> &lt;scr&#x69pt&gt;x'                               => '<b>Hello</b> &gt;x',
+            '<b>Hello</b> &lt;&#x53;cript&gt;x'                              => '<b>Hello</b> &gt;x',
+            '<b>Hello</b> &lt;&#X0073;cript >x'                              => '<b>Hello</b>  >x',
+            '<b>Hello</b> &#60;&#115;&#99;&#114;&#105;&#112;&#116;&#62;x'    => '<b>Hello</b> &#62;x',
+            '<b>Hello</b> &#x3c;&#x73;&#x63;&#x72;&#x69;&#x70;&#x74;&#x3e;x' => '<b>Hello</b> &#x3e;x',
+            '<b>Hello</b> &lt;scr&#105;pt&gt;x&lt;/scr&#x69;pt&gt;'          => '<b>Hello</b> &gt;x&gt;',
+            '<b>Hello</b> &lt;scr&lt;script&#105;pt&gt;x'                    => '<b>Hello</b> &gt;x',
+            '<b>Hello</b> &lt;scr&lt;scr&#105;pt&#105;pt&gt;x'               => '<b>Hello</b> &gt;x',
+        ];
+
+        foreach ($testArray as $before => $after) {
+            $antiXss = new AntiXSS();
+
+            static::assertSame($after, $antiXss->xss_clean($before), 'testing: ' . $before);
+            static::assertTrue($antiXss->isXssFound(), 'testing: ' . $before);
+        }
+
+        // no false-positive for other chars or other tag names
+        $testArray = [
+            '<b>Hello</b> &lt;scr&#1050;pt&gt;x',
+            '<b>Hello</b> &lt;&#x53cript&gt;x',
+            '<b>Hello</b> &lt;scr&#105;pts&gt; and &lt;scr&#105;be&gt;',
+            '<b>Hello</b> scr&#105;pt&gt; and &#115;cript',
+            '<b>5 &#8364;</b> &lt; 10 &#8364; &#38; &lt;b&gt;',
+        ];
+
+        foreach ($testArray as $test) {
+            $antiXss = new AntiXSS();
+
+            static::assertSame($test, $antiXss->xss_clean($test), 'testing: ' . $test);
+            static::assertFalse($antiXss->isXssFound(), 'testing: ' . $test);
+        }
+
+        // the same for a tag name from "addNeverAllowedStrAfterwards()"
+        $antiXss = new AntiXSS();
+        $antiXss->addNeverAllowedStrAfterwards(['&lt;my-tag1&gt;']);
+
+        static::assertSame('<b>Hello</b>  &gt;x', $antiXss->xss_clean('<b>Hello</b> &lt;MY&#x2D;t&#65;g&#49; &gt;x'));
+        static::assertTrue($antiXss->isXssFound());
+    }
+
     public function testRemoveAddEvents()
     {
         // init

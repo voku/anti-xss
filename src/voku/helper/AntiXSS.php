@@ -1945,8 +1945,22 @@ final class AntiXSS
                     return $this->_failClosedNeutralize($str);
                 }
                 if ($matchTagName === 1) {
-                    if (\stripos($str, $matchesTagName[1]) !== false) {
-                        $tagNames[\strtolower($matchesTagName[1])] = \preg_quote($matchesTagName[1], '#');
+                    // INFO: a browser also decodes a numeric character reference for every single char of the
+                    //       tag name (e.g. "&lt;scr&#105;pt&gt;", "&lt;&#x53;cript&gt;"), so the plain name is
+                    //       only needed in the string, if there is no "&#"
+                    $tagName = \strtolower($matchesTagName[1]);
+                    if (\stripos($str, $tagName) !== false || \strpos($str, '&#') !== false) {
+                        $tagNameRegex = '';
+                        foreach (\str_split($tagName) as $char) {
+                            $charCode = \ord($char);
+                            $charCodes = $char >= 'a' && $char <= 'z' ? [$charCode, $charCode - 32] : [$charCode];
+
+                            // the references end at the first char that is not a digit of the number
+                            $tagNameRegex .= '(?:' . \preg_quote($char, '#')
+                                             . '|&\#0*+(?:' . \implode('|', $charCodes) . ')(?!\d);?'
+                                             . '|&\#x0*+(?:' . \implode('|', \array_map('dechex', $charCodes)) . ')(?![\da-f]);?)';
+                        }
+                        $tagNames[$tagName] = $tagNameRegex;
                     }
                 }
             }
