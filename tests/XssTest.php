@@ -3685,4 +3685,39 @@ nodeValue+outerHTML>/*click me', $str);
             static::assertLessThan(30 * \strlen($input), $peak);
         }
     }
+
+    public function testEntityNamesInTagDoNotAmplifyMemory()
+    {
+        // the names are still decoded as before: every known name (also repeated or in another case), but not
+        // the unknown names and not the names without ";"
+        $antiXss = new AntiXSS();
+        static::assertSame(
+            '<b> &lt &aa; (( <(<',
+            $this->invokeMethod($antiXss, '_entity_decode', ['&lt;b&gt; &lt &aa; &lpar;&LPAR; &lt;&lpar;&lt;'])
+        );
+        static::assertSame('<a >', $antiXss->xss_clean('<a title=&aa&quot&aa&QUOT;&zz>'));
+        static::assertTrue($antiXss->isXssFound());
+
+        // 1.5 MB of "&aa" in one tag, in its own PHP process (without Xdebug): the match-arrays of
+        // "preg_match_all()" in "_entity_decode()" needed ~40x the input (67 MB), now the peak is ~11 MB
+        $script = '<?php require ' . \var_export(\dirname(__DIR__) . '/vendor/autoload.php', true) . ';'
+                  . '$antiXss = new \voku\helper\AntiXSS();'
+                  . '$input = "<b " . str_repeat("&aa", 500000) . ">";'
+                  . 'echo $antiXss->xss_clean($input) === $input && !$antiXss->isXssFound() ? "OK" : "CHANGED";';
+
+        $file = (string) \tempnam(\sys_get_temp_dir(), 'anti_xss_memory_');
+        \file_put_contents($file, $script);
+
+        $output = [];
+        \exec(
+            'XDEBUG_MODE=off ' . \escapeshellarg(\PHP_BINARY)
+            . ' -d memory_limit=32M -d max_execution_time=0 ' . \escapeshellarg($file) . ' 2>&1',
+            $output,
+            $exitCode
+        );
+        \unlink($file);
+
+        static::assertSame(0, $exitCode, \implode("\n", $output));
+        static::assertSame('OK', (string) \end($output));
+    }
 }

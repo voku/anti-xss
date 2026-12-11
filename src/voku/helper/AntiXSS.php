@@ -1839,13 +1839,17 @@ final class AntiXSS
         // INFO: only references with ";" are replaced below, so only these are collected: a name without ";" (e.g.
         //       "&amp ") was searched as "&amp;" in the whole string, and "str_ireplace()" then decoded one layer of
         //       e.g. "&aMp;aMp;aMp;" per call, so one (expensive) pass of the loop in "xss_clean()" per layer
-        $entityMatches = \strpos($str, '&') !== false
-            ? \preg_match_all('/(?<html_entity>&[A-Za-z]{2,};)/', $str, $matches)
+        //
+        // INFO: the names are matched one by one via "preg_match()" instead of "preg_match_all()", because the
+        //       match-arrays of "preg_match_all()" need ~40x the memory of the input
+        $regexEntity = '/&[A-Za-z]{2,};/';
+        $entityMatch = \strpos($str, '&') !== false
+            ? \preg_match($regexEntity, $str, $matches, \PREG_OFFSET_CAPTURE)
             : 0;
-        if ($entityMatches === false) {
+        if ($entityMatch === false) {
             return $this->_failClosedNeutralize($str);
         }
-        if ($entityMatches > 0) {
+        if ($entityMatch === 1) {
             if ($HTML_ENTITIES_CACHE === null) {
                 // links:
                 // - http://dev.w3.org/html5/html-author/charref
@@ -1916,13 +1920,22 @@ final class AntiXSS
                 );
             }
 
+            // INFO: only the known names are kept (each of them once), so these arrays are limited by the number
+            //       of known entities and not by the input
             $search = [];
             $replace = [];
-            foreach ($matches['html_entity'] as $match) {
+            do {
+                $match = $matches[0][0];
                 if (isset($HTML_ENTITIES_CACHE[$match])) {
                     $search[$match] = $match;
                     $replace[$match] = $HTML_ENTITIES_CACHE[$match];
                 }
+
+                $offset = $matches[0][1] + \strlen($matches[0][0]);
+                $entityMatch = \preg_match($regexEntity, $str, $matches, \PREG_OFFSET_CAPTURE, $offset);
+            } while ($entityMatch === 1);
+            if ($entityMatch === false) {
+                return $this->_failClosedNeutralize($str);
             }
 
             if (\count($replace) > 0) {
