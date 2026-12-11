@@ -2215,7 +2215,10 @@ final class AntiXSS
             // INFO: "(*COMMIT)" -> if there is no "base64" + "," after one "data:", then there is none after the
             //       following ones, so the rest of the string is scanned only once (and not again from every "data:");
             //       and only the first "base64" is used, a "," after a later one is also a "," after the first one
-            "([\"'])?d[\t\n\r]*+a[\t\n\r]*+t[\t\n\r]*+a\s*:\s*(?!image\s*+\/\s*+(?!s[\t\n\r]*+v[\t\n\r]*+g))(*COMMIT)(?>.*?base64).*?," => $replacement,
+            //
+            // INFO: the same goes for "ba\tse64", "_compact_exploded_javascript()" does not re-join that word in front
+            //       of a space (e.g. "data:text/html;ba\tse64 ,...", the browser ignores the space before the ",")
+            "([\"'])?d[\t\n\r]*+a[\t\n\r]*+t[\t\n\r]*+a\s*:\s*(?!image\s*+\/\s*+(?!s[\t\n\r]*+v[\t\n\r]*+g))(*COMMIT)(?>.*?b[\t\n\r]*+a[\t\n\r]*+s[\t\n\r]*+e[\t\n\r]*+6[\t\n\r]*+4).*?," => $replacement,
             // old IE, old Netscape
             'expres(?:\\\\|\s)*sion\s*(?:\(|&\#40;)' => $replacement,
             // src="js"

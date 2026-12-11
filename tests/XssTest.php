@@ -4210,4 +4210,43 @@ nodeValue+outerHTML>/*click me', $str);
         static::assertSame($harmless, $antiXss->xss_clean($harmless));
         static::assertFalse($antiXss->isXssFound());
     }
+
+    public function testDataUrlWithBase64SplitByTabOrNewlineInFrontOfASpace()
+    {
+        // browsers remove tabs and newlines in URLs and ignore the space in front of the ",",
+        // so 'data:text/html;ba\tse64 ,...' is loaded as a base64 document (e.g. as "src" of an iframe)
+        $base64 = 'PHNjcmlwdD5mZXRjaCgxKTwvc2NyaXB0Pg=='; // <script>fetch(1)</script>
+
+        $testArray = [
+            "data:text/html;ba\tse64 ," . $base64                                 => $base64,
+            "data:text/html;ba\tse64," . $base64                                  => $base64,
+            "data:text/html;b\na\ns\ne\n6\n4 ," . $base64                         => $base64,
+            "data:text/html;base6\r4  ," . $base64                                => $base64,
+            "DATA:text/html;charset=utf-8;BA\tSE64 ," . $base64                   => $base64,
+            'data:text/html;ba&Tab;se64 ,' . $base64                              => $base64,
+            'data:text/html;bas&#10;e64 ,' . $base64                              => $base64,
+            "data:image/svg+xml;ba\nse64 ," . $base64                             => $base64,
+            "<area href=\"data:text/html;ba\tse64 ," . $base64 . '">'              => '<area href="' . $base64 . '">',
+            "<iframe src=\"data:text/html;ba\tse64 ," . $base64 . '"></iframe>'    => '&lt;iframe src="' . $base64 . '"&gt;&lt;/iframe&gt;',
+        ];
+
+        foreach ($testArray as $before => $after) {
+            $antiXss = new AntiXSS();
+            static::assertSame($after, $antiXss->xss_clean($before), 'testing: ' . \rawurlencode($before));
+            static::assertTrue($antiXss->isXssFound(), 'testing: ' . \rawurlencode($before));
+        }
+
+        // images (other than svg) are still allowed
+        foreach (
+            [
+                'data:image/png;base64 ,iVBORw0KGgo=',
+                "data:image/png;ba\tse64 ,iVBORw0KGgo=",
+                '<img src="data:image/png;base64 ,iVBORw0KGgo=">',
+            ] as $harmless
+        ) {
+            $antiXss = new AntiXSS();
+            static::assertSame($harmless, $antiXss->xss_clean($harmless), 'testing: ' . \rawurlencode($harmless));
+            static::assertFalse($antiXss->isXssFound(), 'testing: ' . \rawurlencode($harmless));
+        }
+    }
 }
