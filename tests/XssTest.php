@@ -3027,6 +3027,56 @@ nodeValue+outerHTML>/*click me', $str);
         static::assertFalse($antiXss->isXssFound());
     }
 
+    public function testManyEvilAttributesInOneTag()
+    {
+        // the evil attributes of a tag were removed one per pass over the whole string: 97 of them behind a long
+        // text took seconds (CPU DoS), and 100 or more ended in the "non-converging sanitization loop"-exception
+        $text = '<p title="' . \str_repeat('.', 40000) . '">x</p>';
+        $antiXss = new AntiXSS();
+        static::assertSame(
+            $text . '<b ' . \str_repeat(' ', 200) . '>y</b>',
+            $antiXss->xss_clean($text . '<b ' . \str_repeat('form=x ', 200) . '>y</b>')
+        );
+        static::assertTrue($antiXss->isXssFound());
+
+        // ... also if every removal makes the next attribute (e.g. "form form=1 =2" => "form  =2")
+        $antiXss = new AntiXSS();
+        static::assertSame(
+            '<b ' . \str_repeat('form ', 200) . '>y</b>',
+            $antiXss->xss_clean('<b ' . \str_repeat('form ', 200) . 'form=1' . \str_repeat(' =2', 200) . '>y</b>')
+        );
+        static::assertTrue($antiXss->isXssFound());
+
+        // the other attributes of the tag and the same names outside of a tag are still kept
+        $antiXss = new AntiXSS();
+        static::assertSame(
+            '<i lang=x  title=\'t\'  class="c">x</i> form=1 formaction=2',
+            $antiXss->xss_clean('<i lang=x form=x title=\'t\' formaction=y class="c">x</i> form=1 formaction=2')
+        );
+        static::assertTrue($antiXss->isXssFound());
+    }
+
+    public function testManyStyleAttributesInOneTag()
+    {
+        // the quoted style-attributes of a tag were removed one per pass, too: 100 or more of them ended in the
+        // "non-converging sanitization loop"-exception
+        $testArray = [
+            '<b ' . \str_repeat('style="a b" x="2" ', 200) . '>y</b>' => '<b ' . \str_repeat(' x="2" ', 200) . '>y</b>',
+            '<b ' . \str_repeat('style=">" ', 200) . '>y</b>'         => '<b ' . \str_repeat(' ', 200) . '>y</b>',
+            // ... also if every removal makes the next attribute (e.g. 'style style="1" ="2"' => 'style  ="2"')
+            '<b ' . \str_repeat('style ', 200) . 'style="1"' . \str_repeat(' ="2"', 200) . '>y</b>' => '<b ' . \str_repeat('style ', 200) . '>y</b>',
+            '<b ' . \str_repeat('style=', 200) . 'style="1"' . \str_repeat(' "2"', 200) . '>y</b>'  => '<b ' . \str_repeat(' "2"', 200) . '>y</b>',
+            // the other attributes of the tag and a style-attribute outside of a tag are still kept
+            '<i lang="x" style="color:red" title=\'t\' style=\'a\' "q" class="c">x</i> style="a"' => '<i lang="x"  title=\'t\'  "q" class="c">x</i> style="a"',
+        ];
+
+        foreach ($testArray as $before => $after) {
+            $antiXss = new AntiXSS();
+            static::assertSame($after, $antiXss->xss_clean($before), 'testing: ' . $before);
+            static::assertTrue($antiXss->isXssFound(), 'testing: ' . $before);
+        }
+    }
+
     /**
      * Call protected/private method of a class.
      *

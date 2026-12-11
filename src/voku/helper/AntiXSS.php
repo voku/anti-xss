@@ -2837,18 +2837,36 @@ final class AntiXSS
             &&
             \in_array('style', $this->_evil_attributes_regex, true)
         ) {
+            $quoted = '(?:"[^"]*+"|\'[^\']*+\')';
             $iterations = 0;
             do {
                 $this->_guardAgainstNonConvergingLoop($iterations, __METHOD__);
                 $count = $temp_count = 0;
 
+                // INFO: all quoted style-attributes of a tag are removed in one call, from the left to the right
+                //       ("\G": go on behind the last match, up to the ">" of the same tag), otherwise a tag with
+                //       many of them needs one pass of this loop per attribute. Every "style=" directly in front
+                //       of a match and every "=" + quoted string directly behind it is removed with it, otherwise
+                //       they are the next match in the next pass (e.g. 'style style="1" ="2"' => 'style  ="2"').
                 $tmp = \preg_replace(
-                    '/(<[^>]+)(?<!\p{L})(style\s*=\s*"(?:[^"]*?)"|style\s*=\s*\'(?:[^\']*?)\')/iu',
+                    '/(\G(?!^)[^>]*?|<[^>]+?)(?<!\p{L})(?:style\s*+=\s*+)++' . $quoted . '(?:\s*+=\s*+' . $quoted . ')*+/iu',
                     '$1' . $this->_replacement,
                     $str,
                     -1,
                     $temp_count
                 );
+                if ($tmp === null) {
+                    // e.g. "pcre.backtrack_limit" was reached in a very long tag: this regex needs fewer steps
+                    // there, but it removes only the last style-attribute of every tag per pass
+                    $temp_count = 0;
+                    $tmp = \preg_replace(
+                        '/(<[^>]+)(?<!\p{L})(style\s*=\s*"(?:[^"]*?)"|style\s*=\s*\'(?:[^\']*?)\')/iu',
+                        '$1' . $this->_replacement,
+                        $str,
+                        -1,
+                        $temp_count
+                    );
+                }
                 $str = $tmp ?? $this->_failClosedNeutralize($str);
                 $count += $temp_count;
             } while ($count);
@@ -2900,13 +2918,33 @@ final class AntiXSS
                 $count += $temp_count;
             }
 
-            $strTmp = \preg_replace(
-                '/(.*?)(<[^>]+)(?<!\p{L})(?:' . $this->_cache_evil_attributes_regex_string . ')\s*=\s*(?:[^\s>]*)/ius',
-                '$1$2' . $this->_replacement,
-                $str,
-                -1,
-                $temp_count
+            // INFO: all attributes of a tag are removed in one call (the regex runs once for every "<..." up to
+            //       the next ">"), otherwise a tag with many of them needs one pass over the whole string per
+            //       attribute (CPU DoS). "(?<=..)": at least one char between the "<" and the name, as before.
+            //       Every "=" + value directly behind a match is removed with it, otherwise it is the value of a
+            //       name in front of the match in the next pass (e.g. "form form=1 =2" => "form  =2").
+            $regexInTag = '/(?<=..)(?<!\p{L})(?:' . $this->_cache_evil_attributes_regex_string . ')(?:\s*+=\s*+[^\s>]*+)++/ius';
+            $replacement = $this->_replacement;
+            $temp_count = 0;
+            $pcreFailed = false;
+            $strTmp = \preg_replace_callback(
+                '/<[^>]++/u',
+                static function ($matches) use ($regexInTag, $replacement, &$temp_count, &$pcreFailed) {
+                    $tag = \preg_replace($regexInTag, $replacement, $matches[0], -1, $countInTag);
+                    if ($tag === null) {
+                        $pcreFailed = true;
+
+                        return $matches[0];
+                    }
+                    $temp_count += $countInTag;
+
+                    return $tag;
+                },
+                $str
             );
+            if ($pcreFailed) {
+                $strTmp = null;
+            }
             if ($strTmp === null) {
                 $temp_count = 0;
                 $strTmp = \preg_replace(
