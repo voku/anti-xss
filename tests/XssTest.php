@@ -137,6 +137,64 @@ final class XssTest extends \PHPUnit\Framework\TestCase
         static::assertFalse($xss->isXssFound());
     }
 
+    public function testControlCharactersAreHandledTheSameWithoutMbstring()
+    {
+        // INFO: without "ext-mbstring", "UTF8::replace_diamond_question_mark()" also deletes the control characters
+        //       (via "UTF8::clean()"); PHPUnit itself needs the extension, so "portable-utf8" is switched to its
+        //       code path without it here
+        UTF8::checkForSupport();
+        $setMbstringSupport = \Closure::bind(
+            static function (bool $mbstringSupport): bool {
+                $mbstringSupportOld = UTF8::$SUPPORT['mbstring'];
+                UTF8::$SUPPORT['mbstring'] = $mbstringSupport;
+
+                return $mbstringSupportOld;
+            },
+            null,
+            UTF8::class
+        );
+
+        $testArray = [
+            // "form feed" is whitespace in HTML
+            "<img\fsrc=x\fonerror=print()>"     => "<img\n>",
+            "<details\fopen\fontoggle=print()>" => "<details\nopen\n>",
+            "<b\fonmouseover=print()>x</b>"     => "<b\n>x</b>",
+            "<p\fstyle=\"top:0\">x</p>"         => "<p\n>x</p>",
+            "<form\f\">foo"                     => "&lt;form\n\"&gt;foo",
+            "<style\f\">*{color:red}</style>"   => "&lt;style\n\"&gt;*{color:red}&lt;/style&gt;",
+            "<iframe\r\f\">"                    => "&lt;iframe\n\"&gt;",
+            // "form feed" and "vertical tab" are whitespace in JavaScript
+            "x\fdocument.cookie"                => "x\n",
+            "x\x0Bdocument.cookie"              => "x\t",
+            // a control character after a numeric character reference without ";"
+            "<a href=\"&#x20\x01data:text/html;base64,PHNjcmlwdD5wcmludCgpPC9zY3JpcHQ+\">x</a>" => '<a href=" PHNjcmlwdD5wcmludCgpPC9zY3JpcHQ+">x</a>',
+            "<a href=\"javascript&#x3a\x0Bfetch(1)\">x</a>"                                     => '<a href="(1)">x</a>',
+            "<a href=\"javascript&#x3a\x01fetch(1)\">x</a>"                                     => '<a href="(1)">x</a>',
+        ];
+
+        $mbstringSupportOld = $setMbstringSupport(false);
+
+        try {
+            // with and without "ext-mbstring"
+            foreach ([false, $mbstringSupportOld] as $mbstringSupport) {
+                $setMbstringSupport($mbstringSupport);
+
+                foreach ($testArray as $before => $after) {
+                    $antiXss = new AntiXSS();
+                    static::assertSame($after, $antiXss->xss_clean($before), 'testing: ' . \json_encode($before));
+                    static::assertTrue($antiXss->isXssFound(), 'testing: ' . \json_encode($before));
+                }
+
+                // plain text must stay untouched
+                $antiXss = new AntiXSS();
+                static::assertSame("foo\r\f<b>bar</b> \x0B baz", $antiXss->xss_clean("foo\r\f<b>bar</b> \x0B baz"));
+                static::assertFalse($antiXss->isXssFound());
+            }
+        } finally {
+            $setMbstringSupport($mbstringSupportOld);
+        }
+    }
+
     public function testNoXss()
     {
         // init

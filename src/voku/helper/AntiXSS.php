@@ -1054,9 +1054,6 @@ final class AntiXSS
         // remove the BOM from UTF-8 / UTF-16 / UTF-32 strings
         $str = $this->_remove_bom($str);
 
-        // replace the diamond question mark (�) and invalid-UTF8 chars
-        $str = UTF8::replace_diamond_question_mark($str, '');
-
         // terminate numeric character references without ";" (e.g. "&#x3a" or "&#58"), before the next steps
         // remove or decode the chars after it, otherwise e.g. "&#x3a%0bfetch(1)" would become "&#x3afetch(1)"
         // here (U+3AFE), but "javascript:%0bfetch(1)" in the browser
@@ -1064,6 +1061,15 @@ final class AntiXSS
             $tmp = \preg_replace('/&#(?:[xX][0-9a-fA-F]++|[0-9]++)(?!;)/', '$0;', $str);
             $str = $tmp ?? $this->_failClosedNeutralize($str);
         }
+
+        // INFO: without "ext-mbstring" the next step also deletes the raw control characters (via "UTF8::clean()"),
+        //       so it has to run after the step above, and "form feed" (whitespace in HTML) + "vertical tab" are
+        //       replaced before it, like "UTF8::remove_invisible_characters()" does it below, otherwise e.g.
+        //       "<img\fsrc=x\fonerror=foo()>" would become "<imgsrc=xonerror=foo()>" here
+        $str = \str_replace(["\x0D\x0C", "\x0C", "\x0B"], ["\n", "\n", "\t"], $str);
+
+        // replace the diamond question mark (�) and invalid-UTF8 chars
+        $str = UTF8::replace_diamond_question_mark($str, '');
 
         // remove invisible characters (also url-encoded ones like "%00")
         $str = $this->_remove_invisible_characters($str);
