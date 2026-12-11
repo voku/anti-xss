@@ -4643,4 +4643,28 @@ nodeValue+outerHTML>/*click me', $str);
         $antiXss->addDoNotCloseHtmlTags(['b', 'o:p']);
         static::assertSame('<b &lt;i <o:p &lt;o:px </b &lt;bb', $method->invoke($antiXss, '<b <i <o:p <o:px </b <bb'));
     }
+
+    public function testEventHandlersOnXmlTagNamesWithoutAsciiLetterStart()
+    {
+        // XHTML pages: the XML parser starts a tag at "<" + any name start char, not only at "<" + ASCII letter
+        $payloads = [
+            '<é:p xmlns:é="http://www.w3.org/1999/xhtml" ongesturestart="print()">x</é:p>' => '<é:p xmlns:é="http://www.w3.org/1999/xhtml" >x</é:p>',
+            '<é ongesturestart="print()">x</é>'                                            => '<é >x</é>',
+            '<日本 onwebkitmouseforcewillbegin="print()">x</日本>'                           => '<日本 >x</日本>',
+            '<:p ongesturestart="print()">x</:p>'                                          => '<:p >x</:p>',
+            '<_ ongesturestart="print()">x</_>'                                            => '&lt;_ &gt;x&lt;/_&gt;',
+        ];
+
+        foreach ($payloads as $payload => $expected) {
+            $antiXss = new AntiXSS();
+            static::assertSame($expected, $antiXss->xss_clean($payload), $payload);
+            static::assertTrue($antiXss->isXssFound(), $payload);
+        }
+
+        // Only attribute names are matched: harmless attributes of such a tag are unchanged
+        $harmless = '<é data-ongesturestart="1" title="ongesturestart=2">x</é>';
+        $antiXss = new AntiXSS();
+        static::assertSame($harmless, $antiXss->xss_clean($harmless));
+        static::assertFalse($antiXss->isXssFound());
+    }
 }

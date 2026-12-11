@@ -3064,6 +3064,9 @@ final class AntiXSS
      *       "<textarea>", "<script>", ...), because what a "<" means depends on markup that is not parsed here,
      *       e.g. '<textarea><p title="</textarea><img onfoo=...>">'. So every possible start tag is checked.
      *
+     *       It also starts at "<" + ":", "_" or a non-ASCII char: that is text for the HTML tokenizer, but the XML
+     *       parser of an XHTML page starts a tag at every name start char, e.g. '<é:p xmlns:é="..." onfoo="...">'.
+     *
      *       Runtime: a scan stops at a "before attribute name" position that an earlier scan already reached (the
      *       rest of the tag is the same), and a start inside an already scanned tag name is skipped. If the scanned
      *       bytes or the number of found attributes still exceed a linear budget, all 'on...=' after whitespace,
@@ -3109,9 +3112,20 @@ final class AntiXSS
                 break;
             }
 
-            // "tag open state": only "<" + ASCII letter starts a start tag
+            // "tag open state": "<" + ASCII letter starts a start tag
+            //
+            // INFO: the XML parser of an XHTML page ("application/xhtml+xml") also starts a tag at "<" + any other
+            //       name start char (":", "_" or a non-ASCII char), e.g. '<é:p xmlns:é="..." ongesturestart="...">'
             $byte = \ord($str[$pos]);
-            if (!(($byte >= 0x41 && $byte <= 0x5A) || ($byte >= 0x61 && $byte <= 0x7A))) {
+            if (
+                !(($byte >= 0x41 && $byte <= 0x5A) || ($byte >= 0x61 && $byte <= 0x7A))
+                &&
+                $byte !== 0x3A
+                &&
+                $byte !== 0x5F
+                &&
+                $byte < 0x80
+            ) {
                 continue;
             }
 
