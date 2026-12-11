@@ -4199,6 +4199,24 @@ final class AntiXSS
             $str = $old_str_backup;
         }
 
+        // A "<" as the last char is no tag for "_sanitize_naughty_html()" (there is nothing behind it), but the
+        // page continues behind the returned string: if the next output starts with a tag name, e.g. a second
+        // cleaned string like 'script src=//example.com/x.js>', then both form a tag that neither call has
+        // seen. So it's encoded like every other tag that is still open at the end of the string (e.g. "<b"),
+        // also if nothing else was found and the original string would be returned.
+        //
+        // INFO: a nested call only gets a part of the string (e.g. an attribute value), which does not end there
+        if (
+            $this->_nested_clean_depth === 0
+            &&
+            \is_string($str)
+            &&
+            \substr($str, -1) === '<'
+        ) {
+            $this->_xss_found = true;
+            $str = \substr($str, 0, -1) . '&lt;';
+        }
+
         return $str;
     }
 }

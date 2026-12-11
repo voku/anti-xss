@@ -19,6 +19,9 @@ use voku\helper\AntiXSS;
  * from left to right, so in "style=style= onclick&#58" the second "style=" is the value of the first one and the
  * text behind it is kept.
  *
+ * Regenerated again (72 of 2000 results changed, all reviewed): a "<" as the last char of the result is encoded
+ * ("&lt;") and reported as XSS, see "XssTest::testLessThanAtTheEndIsEncoded()".
+ *
  * Regenerate the fixture (only for intended changes): ANTI_XSS_UPDATE_CORPUS=1 php vendor/bin/phpunit tests/DifferentialCorpusTest.php
  *
  * @internal

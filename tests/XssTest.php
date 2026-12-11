@@ -810,6 +810,51 @@ final class XssTest extends \PHPUnit\Framework\TestCase
         static::assertTrue($antiXss->isXssFound());
     }
 
+    /**
+     * A "<" as the last char of the result opens a tag, if the page prints something that starts with a tag
+     * name directly behind it, e.g. a second cleaned string: both are harmless alone, so it was kept and
+     * "Anna <" . "script src=//example.com/x.js>" did form a script tag.
+     */
+    public function testLessThanAtTheEndIsEncoded()
+    {
+        $antiXss = new AntiXSS();
+
+        $firstName = $antiXss->xss_clean('Anna <');
+        static::assertSame('Anna &lt;', $firstName);
+        static::assertTrue($antiXss->isXssFound());
+
+        $initial = $antiXss->xss_clean('script src=//example.com/x.js>');
+        static::assertSame('script src=//example.com/x.js>', $initial);
+        static::assertSame('Anna &lt;script src=//example.com/x.js>', $firstName . $initial);
+
+        // ... also alone, behind a tag and if it's only left at the end by the cleaning
+        foreach (
+            [
+                '<'                             => '&lt;',
+                '<b>Anna</b><'                  => '<b>Anna</b>&lt;',
+                'Anna <onload'                  => 'Anna &lt;',
+                'a<<script>x</script>'          => 'a&lt;',
+                "<script>x</script>Anna <\x00" => 'Anna &lt;',
+            ] as $input => $expected
+        ) {
+            static::assertSame($expected, $antiXss->xss_clean($input), 'testing: ' . $input);
+            static::assertTrue($antiXss->isXssFound(), 'testing: ' . $input);
+        }
+
+        // ... and in every string of an array
+        static::assertSame(
+            ['Anna &lt;', 'script src=//example.com/x.js>'],
+            $antiXss->xss_clean(['Anna <', 'script src=//example.com/x.js>'])
+        );
+        static::assertTrue($antiXss->isXssFound());
+
+        // no tag: the "<" is not the last char or it's already encoded
+        foreach (['1 < 2', 'Anna < ', "Anna <\n", 'Anna &lt;', 'Anna %3C', '< 1 year'] as $input) {
+            static::assertSame($input, $antiXss->xss_clean($input), 'testing: ' . $input);
+            static::assertFalse($antiXss->isXssFound(), 'testing: ' . $input);
+        }
+    }
+
     public function testXssClean()
     {
         $harm_string = "Hello, i try to <script>alert('Hack');</script> your site";
@@ -884,7 +929,7 @@ final class XssTest extends \PHPUnit\Framework\TestCase
             '<a href="data:　, &lt &NewLine; script &gt alert(1) &lt /script &gt ">CLICK'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                => '<a href="">CLICK', // FF45 | 2016 | https://twitter.com/0x6D6172696F/status/716364272889176064
             'http://www.wolframalpha.com/input/?i=1&n=%22%3E%3Cscript%20src=//3237054390/1%3E'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          => 'http://www.wolframalpha.com/input/?i=1&n=">', // 2015 | https://twitter.com/brutelogic/status/671740844450426880
             '<svg onload=1?alert(9):0>'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 => '&lt;svg &gt;', // 2015 | https://twitter.com/brutelogic/status/669852435209416704
-            '<style>@KeyFrames x{</style><div style=animation-name:x onanimationstart=alert(1)> <'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      => '&lt;style&gt;@KeyFrames x{&lt;/style&gt;<div  > <', // Chrome | 2016 | https://twitter.com/0x6D6172696F/status/669183179165720576
+            '<style>@KeyFrames x{</style><div style=animation-name:x onanimationstart=alert(1)> <'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      => '&lt;style&gt;@KeyFrames x{&lt;/style&gt;<div  > &lt;', // Chrome | 2016 | https://twitter.com/0x6D6172696F/status/669183179165720576
             '<style>:target{zoom:2;transition:1s}</style><div id=x ontransitionend=alert(1)>'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           => '&lt;style&gt;:target{zoom:2;transition:1s}&lt;/style&gt;<div id=x >', // https://twitter.com/cgvwzq/status/684316889221337088
             '<brute contenteditable onblur=alert(1)>lose focus!<brute onclick=alert(1)>click this!<brute oncopy=alert(1)>copy this!<brute oncontextmenu=alert(1)>right click this!<brute oncut=alert(1)>copy this!<brute ondblclick=alert(1)>double click this!<brute ondrag=alert(1)>drag this!<brute contenteditable onfocus=alert(1)>focus this!<brute contenteditable oninput=alert(1)>input here!<brute contenteditable onkeydown=alert(1)>press any key!<brute contenteditable onkeypress=alert(1)>press any key!<brute contenteditable onkeyup=alert(1)>press any key!<brute onmousedown=alert(1)>click this!<brute onmousemove=alert(1)>hover this!<brute onmouseout=alert(1)>hover this!<brute onmouseover=alert(1)>hover this!<brute onmouseup=alert(1)>click this!<brute contenteditable onpaste=alert(1)>paste here!<brute style=font-size:500px onmouseover=alert(1)>0000' => '<brute contenteditable >lose focus!<brute >click this!<brute >copy this!<brute >right click this!<brute >copy this!<brute >double click this!<brute >drag this!<brute contenteditable >focus this!<brute contenteditable >input here!<brute contenteditable >press any key!<brute contenteditable >press any key!<brute contenteditable >press any key!<brute >click this!<brute >hover this!<brute >hover this!<brute >hover this!<brute >click this!<brute contenteditable >paste here!<brute  >0000', // 2015 | http://brutelogic.com.br/blog/agnostic-event-handlers/
             '<x contextmenu=">"><acronym%0Cx=""%09oncut+=%09d=document;a=d.createElement("a");a.href="img/hacked1.jpg";a.download="open.me";d.body.appendChild(a);a.click()+><option><input type=submit>'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               => '<x contextmenu=">"><acronym x=""%09+=%09d=document;a=d.createElement("a");a.href="img/hacked1.jpg";a.download="open.me";d.body(a);a.click()+><option>&lt;input type=submit&gt;', // http://brutelogic.com.br/webgun/

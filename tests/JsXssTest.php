@@ -166,7 +166,7 @@ final class JsXssTest extends \PHPUnit\Framework\TestCase
 
         static::assertSame('&lt;IMG src=""', (new AntiXSS())->xss_clean('<IMG SRC="javascript:alert(\'XSS\')"'));
 
-        static::assertSame('&lt;iframe src=http://ha.ckers.org/scriptlet.html <', (new AntiXSS())->xss_clean('<iframe src=http://ha.ckers.org/scriptlet.html <'));
+        static::assertSame('&lt;iframe src=http://ha.ckers.org/scriptlet.html &lt;', (new AntiXSS())->xss_clean('<iframe src=http://ha.ckers.org/scriptlet.html <'));
 
         static::assertSame('&lt;iframe src=http://ha.ckers.org/scriptlet.html &gt;', (new AntiXSS())->xss_clean('<iframe src=http://ha.ckers.org/scriptlet.html >'));
 
