@@ -2253,7 +2253,10 @@ final class AntiXSS
                         $patternTmp .= $callTmp . ':|';
                     }
                 }
-                $pattern = '#' . $search . '=.*(?:' . $patternTmp . \implode('|', $this->_never_allowed_js_callback_regex) . ')#ius';
+                // INFO: "(*COMMIT)" limits the search to the first "$search=": ".*" reaches everything behind it, so
+                //       a later "$search=" can not match if the first one does not, but without the PCRE-JIT
+                //       every one of them did scan the rest of the tag again (quadratic runtime)
+                $pattern = '#' . $search . '=(*COMMIT).*(?:' . $patternTmp . \implode('|', $this->_never_allowed_js_callback_regex) . ')#ius';
                 $matchInner = [];
                 $matchInnerResult = \preg_match($pattern, $match[1], $matchInner);
                 if ($matchInnerResult !== 0) {

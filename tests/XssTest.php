@@ -2991,6 +2991,49 @@ nodeValue+outerHTML>/*click me', $str);
         static::assertSame('', $method->invoke($antiXss, ['', 'href="javascript:alert(1)"'], 'href'));
     }
 
+    /**
+     * Many "href=" (or "src=") in one tag: the js-callback filter of "_js_removal_callback()" did try every one
+     * of them as a match start and each one did scan the rest of the tag again, so that 49 KB took ~26 seconds
+     * without the PCRE-JIT (quadratic).
+     *
+     * INFO: the pattern may already be compiled with the JIT in this process, so this needs a fresh process
+     *
+     * @runInSeparateProcess
+     *
+     * @preserveGlobalState disabled
+     *
+     * @return void
+     */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testDosManyLinkAttributesInOneTagWithoutPcreJit()
+    {
+        $originalJit = \ini_get('pcre.jit');
+        \ini_set('pcre.jit', '0');
+
+        try {
+            foreach (['<a ' => 'href=', '<img ' => 'src=', '<video ' => 'src='] as $tag => $attribute) {
+                $start = \microtime(true);
+                (new AntiXSS())->xss_clean($tag . \str_repeat($attribute, 9800) . '>');
+                static::assertLessThan(5.0, \microtime(true) - $start, $tag . $attribute);
+            }
+
+            // the filter itself is unchanged: a js-callback behind the attribute is still found (also if the
+            // attribute is repeated), and only behind the attribute
+            static::assertSame('<img src="">', (new AntiXSS())->xss_clean('<img src="foo bar" alt="location.hash">'));
+            static::assertSame(
+                '<a href="">x</a>',
+                (new AntiXSS())->xss_clean('<a href="foo bar" href="baz qux" title="window.name">x</a>')
+            );
+            static::assertSame(
+                '<a title="window.name" href="foo bar">x</a>',
+                (new AntiXSS())->xss_clean('<a title="window.name" href="foo bar">x</a>')
+            );
+        } finally {
+            \ini_set('pcre.jit', (string) $originalJit);
+        }
+    }
+
     public function testUtf7CallbackBackReencodesTrailingBytes()
     {
         $antiXss = new AntiXSS();
