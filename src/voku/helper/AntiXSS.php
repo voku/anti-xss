@@ -56,6 +56,12 @@ final class AntiXSS
     private const MAX_NESTED_CLEAN_DEPTH = 2;
 
     /**
+     * Regex for an encoded tab or newline: the browser removes these chars from a URL (like the not encoded ones),
+     * so they can be anywhere in a URL scheme like "javascript:".
+     */
+    private const ENCODED_URL_WHITESPACE_REGEX = '&tab;|&newline;|&\#0*+(?:9|10|13)(?:;|(?![0-9]))|&\#x0*+[9ad](?:;|(?![0-9a-f]))';
+
+    /**
      * Max. number of cached results of nested "xss_clean()"-calls (per "xss_clean()"-call).
      *
      * INFO: a result needs ~100 bytes, so the cache is limited to a few MB; the values that do not fit into it
@@ -671,6 +677,11 @@ final class AntiXSS
      * @var array<string, array{chunk: string, split: string[], regex: string}>
      */
     private $_cache_compact_exploded_words = [];
+
+    /**
+     * @var array<string, string>
+     */
+    private $_cache_never_allowed_call_strings_encoded_regex = [];
 
     /**
      * @var array<string, list<string>>|null
@@ -1399,6 +1410,41 @@ final class AntiXSS
     }
 
     /**
+     * Regex for a string from "_never_allowed_call_strings" (e.g. "javascript") in not entity-decoded text: every
+     * char can also be a numeric character reference (e.g. "&#97;", "&#x61;" or "&#097" for "a") and tabs and
+     * newlines (also encoded) can be between the chars, because the browser removes them from a URL.
+     *
+     * @param string $call
+     *
+     * @return string
+     */
+    private function _never_allowed_call_string_encoded_regex($call)
+    {
+        if (!isset($this->_cache_never_allowed_call_strings_encoded_regex[$call])) {
+            $chars = [];
+            foreach (\preg_split('//u', $call, -1, \PREG_SPLIT_NO_EMPTY) ?: [$call] as $char) {
+                $charRegex = \preg_quote($char, '#');
+
+                // INFO: a URL scheme is ASCII-only, so other chars are only matched as they are
+                if (\strlen($char) === 1) {
+                    $codePoints = \array_unique([\ord(\strtolower($char)), \ord(\strtoupper($char))]);
+                    $charRegex .= '|&\#0*+(?:' . \implode('|', $codePoints) . ')(?:;|(?![0-9]))'
+                                  . '|&\#x0*+(?:' . \implode('|', \array_map('dechex', $codePoints)) . ')(?:;|(?![0-9a-f]))';
+                }
+
+                $chars[] = '(?:' . $charRegex . ')';
+            }
+
+            $this->_cache_never_allowed_call_strings_encoded_regex[$call] = \implode(
+                '(?:[\t\n\r]|' . self::ENCODED_URL_WHITESPACE_REGEX . ')*+',
+                $chars
+            );
+        }
+
+        return $this->_cache_never_allowed_call_strings_encoded_regex[$call];
+    }
+
+    /**
      * Remove never allowed strings.
      *
      * @param string $str
@@ -1428,17 +1474,25 @@ final class AntiXSS
 
         // ---
 
+        // INFO: text between html-tags is not entity-decoded here, but the browser decodes it e.g. in an attribute
+        //       value, so every char of e.g. "javascript:" can be encoded ("j&#97;vascript:", "javascript&colon;")
+        //       and encoded tabs and newlines can be between these chars ("java&Tab;script:")
+        $hasCharacterReferences = \strpos($str, '&#') !== false
+                                  ||
+                                  \stripos($str, '&tab;') !== false
+                                  ||
+                                  \stripos($str, '&newline;') !== false;
         $replaceNeverAllowedCall = [];
         foreach ($this->_never_allowed_call_strings as $call) {
-            if (\stripos($str, $call) !== false) {
+            if ($hasCharacterReferences) {
+                $replaceNeverAllowedCall[] = $this->_never_allowed_call_string_encoded_regex($call);
+            } elseif (\stripos($str, $call) !== false) {
                 $replaceNeverAllowedCall[] = $call;
             }
         }
         if (\count($replaceNeverAllowedCall) > 0) {
-            // INFO: also with an encoded ":" (e.g. "javascript&colon;"), because text between html-tags is
-            //       not entity-decoded here, but the browser decodes it e.g. in an attribute value
             $tmp = \preg_replace(
-                '#([^\p{L}]|^)(?:' . \implode('|', $replaceNeverAllowedCall) . ')\s*(?::|&colon;|&\#0*+58;?|&\#x0*+3a;?)(?!\s[\p{L}\p{N}\s]*$)(?:.*?([/\\\;()\'">]|$))#ius',
+                '#([^\p{L}]|^)(?:' . \implode('|', $replaceNeverAllowedCall) . ')(?:\s|' . self::ENCODED_URL_WHITESPACE_REGEX . ')*+(?::|&colon;|&\#0*+58;?|&\#x0*+3a;?)(?!\s[\p{L}\p{N}\s]*$)(?:.*?([/\\\;()\'">]|$))#ius',
                 '$1' . $this->_replacement . '$2',
                 $str
             );
