@@ -655,7 +655,8 @@ final class AntiXSS
     private $_cache_never_allowed_regex_string = '';
 
     /**
-     * Regexes that start with a start-of-pattern directive (e.g. "(*UCP)") and can not be combined.
+     * Regexes with a start-of-pattern directive (e.g. "(*UCP)") or a backtracking verb (e.g. "(*COMMIT)"), they can
+     * not be combined.
      *
      * @var string[]
      */
@@ -2135,11 +2136,20 @@ final class AntiXSS
             // data-attribute + base64
             //
             // INFO: browsers remove tabs and newlines in URLs, so "da\tta:" is "data:" and "image/s\nvg" is "image/svg"
-            "([\"'])?d[\t\n\r]*+a[\t\n\r]*+t[\t\n\r]*+a\s*:\s*(?!image\s*+\/\s*+(?!s[\t\n\r]*+v[\t\n\r]*+g))[^\1]*?base64[^\1]*?,[^\1]*?\1?" => $replacement,
+            //
+            // INFO: "(*COMMIT)" -> if there is no "base64" + "," after one "data:", then there is none after the
+            //       following ones, so the rest of the string is scanned only once (and not again from every "data:");
+            //       and only the first "base64" is used, a "," after a later one is also a "," after the first one
+            "([\"'])?d[\t\n\r]*+a[\t\n\r]*+t[\t\n\r]*+a\s*:\s*(?!image\s*+\/\s*+(?!s[\t\n\r]*+v[\t\n\r]*+g))(*COMMIT)(?>.*?base64).*?," => $replacement,
             // old IE, old Netscape
             'expres(?:\\\\|\s)*sion\s*(?:\(|&\#40;)' => $replacement,
             // src="js"
-            'src\=(?<wrapper>[\'|"]).*\.js(?:\g{wrapper})' => $replacement,
+            //
+            // INFO: one regex per wrapper + "(*COMMIT)" -> if there is no '.js"' after one 'src="', then there is none
+            //       after the following ones, so the rest of the string is scanned only once
+            'src\="(*COMMIT).*\.js"'    => $replacement,
+            'src\=\'(*COMMIT).*\.js\'' => $replacement,
+            'src\=\|(*COMMIT).*\.js\|' => $replacement,
             // comments
             '<!--(.*)-->' => '&lt;!--$1--&gt;',
             '<!--'        => '&lt;!--',
@@ -2158,8 +2168,9 @@ final class AntiXSS
         $regexStandalone = [];
         foreach ($this->_never_allowed_regex as $regex => $replacement) {
             if ($replacement === $this->_replacement) {
-                // INFO: a start-of-pattern directive (e.g. "(*UCP)") is only valid at the start of a pattern
-                if (\strpos((string) $regex, '(*') === 0) {
+                // INFO: a start-of-pattern directive (e.g. "(*UCP)") is only valid at the start of a pattern, and a
+                //       backtracking verb (e.g. "(*COMMIT)") would also end the search for the other regexes
+                if (\strpos((string) $regex, '(*') !== false) {
                     $regexStandalone[] = (string) $regex;
 
                     continue;
@@ -3370,17 +3381,26 @@ final class AntiXSS
             return $strings[0];
         }
 
-        $string = (string) \preg_replace_callback(
+        $string = \preg_replace_callback(
             '/^((?:\x00.)*?)((?:[^\x00].)+)/us',
             [$this, '_repack_utf7_callback_back'],
             $strTmp
         );
+        if ($string !== null) {
+            $string = \preg_replace(
+                '/\x00(.)/us',
+                '$1',
+                $string
+            );
+        }
 
-        return (string) \preg_replace(
-            '/\x00(.)/us',
-            '$1',
-            $string
-        );
+        // INFO: not decodable (invalid UTF-8) -> "" (like before), but if PCRE failed for another reason (e.g.
+        //       "pcre.backtrack_limit" exhausted), the sequence must not disappear unchecked ("fail closed")
+        if ($string === null && \preg_last_error() !== \PREG_BAD_UTF8_ERROR) {
+            return $this->_failClosedNeutralize($strings[0]);
+        }
+
+        return (string) $string;
     }
 
     /**

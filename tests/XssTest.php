@@ -4001,4 +4001,76 @@ nodeValue+outerHTML>/*click me', $str);
             static::assertTrue($antiXss->isXssFound(), 'testing: ' . $before);
         }
     }
+
+    public function testDataUriAndSrcJsRegexDoNotRescanFromEveryPrefix()
+    {
+        // every "data:" / 'src="' was the start of a new scan to the end of the string (and from every "base64" in it)
+        $inputs = [
+            \str_repeat('"data:', 5000) . \str_repeat('base64', 300) . \str_repeat('a', 2000),
+            \str_repeat('src="', 30000) . '<!--x-->',
+            'src="a.js"' . \str_repeat("src='", 30000) . '<!--x-->',
+        ];
+        foreach ($inputs as $input) {
+            $start = \microtime(true);
+            (new AntiXSS())->xss_clean($input);
+            static::assertLessThan(5.0, \microtime(true) - $start, 'testing: ' . \substr($input, 0, 20) . ' ...');
+        }
+
+        // the same results as before, also after an unfinished "data:" / 'src="' and for the other regexes / wrappers
+        $testArray = [
+            '<a href="data:text/html;base64,PHNjcmlwdD4=">x</a>'                    => '<a href="PHNjcmlwdD4=">x</a>',
+            "da\tta:text/html;base64,AAAA tail"                                     => 'AAAA tail',
+            'data:image/svg+xml;base64,AAAA'                                        => 'AAAA',
+            'x data:a data:b;base64,CC, data:image/gif;base64,R0lG data:c;base64,D' => 'x CC, data:image/gif;base64,R0lG D',
+            'data:x window.location y'                                              => 'data:x  y',
+            'src="a.js" and src="b" and src="c.js" tail'                            => ' tail',
+            'src="a src=\'b.js\' c'                                                 => 'src="a  c',
+            'src=|a.js| b'                                                          => ' b',
+            'src="x document.location y'                                            => 'src="x  y',
+        ];
+        foreach ($testArray as $before => $after) {
+            $antiXss = new AntiXSS();
+            static::assertSame($after, $antiXss->xss_clean($before), 'testing: ' . $before);
+            static::assertTrue($antiXss->isXssFound(), 'testing: ' . $before);
+        }
+
+        // harmless: no "base64" + "," / no '.js"' after the prefix
+        foreach (['data:image/png;base64,AAAA', '"data: is plural, base64 is an encoding', 'src="a" and .js'] as $harmless) {
+            $antiXss = new AntiXSS();
+            static::assertSame($harmless, $antiXss->xss_clean($harmless));
+            static::assertFalse($antiXss->isXssFound(), 'testing: ' . $harmless);
+        }
+
+        // a backtracking verb in a custom regex does not end the search for the built-in regexes
+        $antiXss = new AntiXSS();
+        $antiXss->addNeverAllowedRegex(['foo(*COMMIT)bar' => '']);
+        static::assertSame('foo x  y', $antiXss->xss_clean('foo x document.location y'));
+        static::assertSame('x  y', $antiXss->xss_clean('x foobar y'));
+    }
+
+    public function testUtf7CallbackFailsClosedIfPcreFails()
+    {
+        $antiXss = new AntiXSS();
+
+        // "+ADw-" is "<" in UTF-7, and a sequence that is not decodable (invalid UTF-8) is removed
+        static::assertSame('<', $this->invokeMethod($antiXss, '_repack_utf7_callback', [['+ADw-', 'ADw']]));
+        static::assertSame('', $this->invokeMethod($antiXss, '_repack_utf7_callback', [['+wyg-', 'wyg']]));
+        static::assertNotTrue($antiXss->isXssFound());
+
+        $originalBacktrackLimit = \ini_get('pcre.backtrack_limit');
+
+        try {
+            \ini_set('pcre.backtrack_limit', '1');
+
+            $output = $this->invokeMethod($antiXss, '_repack_utf7_callback', [['+ADw-', 'ADw']]);
+        } finally {
+            if ($originalBacktrackLimit !== false) {
+                \ini_set('pcre.backtrack_limit', (string) $originalBacktrackLimit);
+            }
+        }
+
+        // the sequence must not disappear unchecked: no "+" (= no UTF-7 shift sequence) and reported as XSS
+        static::assertSame('ADw-', $output);
+        static::assertTrue($antiXss->isXssFound());
+    }
 }
