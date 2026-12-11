@@ -4877,7 +4877,9 @@ nodeValue+outerHTML>/*click me', $str);
 
         static::assertSame(0, $exitCode, \implode("\n", $output));
         $result = \unserialize((string) \base64_decode((string) \end($output), true), ['allowed_classes' => false]);
-        static::assertIsArray($result, \implode("\n", $output));
+        if (!\is_array($result)) {
+            static::fail(\implode("\n", $output));
+        }
 
         return $result;
     }
