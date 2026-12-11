@@ -4181,4 +4181,33 @@ nodeValue+outerHTML>/*click me', $str);
         $antiXss = new AntiXSS();
         static::assertSame('Temperatur &lt;30°:style A, sonst B', $antiXss->xss_clean('Temperatur <30°:style A, sonst B'));
     }
+
+    public function testNumericCharacterReferenceWithoutSemicolonBeforeRemovedBytes()
+    {
+        // a byte that is removed from the checked string must not extend the reference in front of it:
+        // "&#58\xE91" is ":é1" on a page in e.g. windows-1252 ("\xE9" is invalid UTF-8 here), and not "&#581"
+        //
+        // INFO: "\v" / "\f" (whitespace in JavaScript) are removed by the same step, if "mbstring" is not installed
+        foreach (["\xE9", "\xFF", "\xC3", "\xEF\xBF\xBD", "\v", "\f"] as $removed) {
+            foreach (['&#58' . $removed . '1', '&#0058' . $removed . '1', '&#x3a' . $removed . 'a', '&#X3A' . $removed . 'A'] as $colon) {
+                $testArray = [
+                    '<a href="&#106;avascript' . $colon . '=alert`1`">x</a>' => '<a href="">x</a>',
+                    '<area href=&#106;avascript' . $colon . '=alert`1`>'     => '<area href=>',
+                    '&#106;avascript' . $colon . '=alert`1`'                 => '',
+                ];
+
+                foreach ($testArray as $before => $after) {
+                    $antiXss = new AntiXSS();
+                    static::assertSame($after, $antiXss->xss_clean($before), 'testing: ' . \bin2hex($before));
+                    static::assertTrue($antiXss->isXssFound(), 'testing: ' . \bin2hex($before));
+                }
+            }
+        }
+
+        // harmless references in front of such a byte are still returned unchanged
+        $antiXss = new AntiXSS();
+        $harmless = "<a href=\"/caf&#233\xE91\">caf\xE9 &#58\xE91</a>";
+        static::assertSame($harmless, $antiXss->xss_clean($harmless));
+        static::assertFalse($antiXss->isXssFound());
+    }
 }

@@ -1108,6 +1108,18 @@ final class AntiXSS
             return $str;
         }
 
+        // terminate numeric character references without ";" (e.g. "&#x3a" or "&#58"), before the next steps
+        // remove or decode the chars after it, otherwise e.g. "&#x3a%0bfetch(1)" would become "&#x3afetch(1)"
+        // here (U+3AFE), but "javascript:%0bfetch(1)" in the browser
+        //
+        // INFO: this must be the first step, because already the removal of invalid UTF-8 bytes below joins the
+        //       chars around them: "&#58\xE91" would become "&#581" here (U+0245), but "\xE9" is a letter on a page
+        //       in e.g. windows-1252, so it is ":é1" in the browser (the regex works on bytes, not on UTF-8)
+        if (\strpos($str, '&#') !== false) {
+            $tmp = \preg_replace('/&#(?:[xX][0-9a-fA-F]++|[0-9]++)(?!;)/', '$0;', $str);
+            $str = $tmp ?? $this->_failClosedNeutralize($str);
+        }
+
         // remove the BOM from UTF-8 / UTF-16 / UTF-32 strings
         $str = $this->_remove_bom($str);
 
@@ -1128,16 +1140,8 @@ final class AntiXSS
             $str = $tmp ?? $this->_failClosedNeutralize($str);
         }
 
-        // terminate numeric character references without ";" (e.g. "&#x3a" or "&#58"), before the next steps
-        // remove or decode the chars after it, otherwise e.g. "&#x3a%0bfetch(1)" would become "&#x3afetch(1)"
-        // here (U+3AFE), but "javascript:%0bfetch(1)" in the browser
-        if (\strpos($str, '&#') !== false) {
-            $tmp = \preg_replace('/&#(?:[xX][0-9a-fA-F]++|[0-9]++)(?!;)/', '$0;', $str);
-            $str = $tmp ?? $this->_failClosedNeutralize($str);
-        }
-
         // INFO: without "ext-mbstring" the next step also deletes the raw control characters (via "UTF8::clean()"),
-        //       so it has to run after the step above, and "form feed" (whitespace in HTML) + "vertical tab" are
+        //       so it has to run after the termination of the references above, and "form feed" (whitespace in HTML) + "vertical tab" are
         //       replaced before it, like "UTF8::remove_invisible_characters()" does it below, otherwise e.g.
         //       "<img\fsrc=x\fonerror=foo()>" would become "<imgsrc=xonerror=foo()>" here
         $str = \str_replace(["\x0D\x0C", "\x0C", "\x0B"], ["\n", "\n", "\t"], $str);
