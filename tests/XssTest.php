@@ -3782,10 +3782,12 @@ nodeValue+outerHTML>/*click me', $str);
             ] as $input => $expected
         ) {
             $antiXss = new AntiXSS();
-            $start = \microtime(true);
             static::assertSame($expected, $antiXss->xss_clean($input));
-            static::assertLessThan(5.0, \microtime(true) - $start);
             static::assertTrue($antiXss->isXssFound());
+
+            $result = $this->cleanInSeparateProcessWithoutCoverage($input);
+            static::assertSame($expected, $result['output']);
+            static::assertLessThan(5.0, $result['duration']);
         }
 
         // a name directly behind another name is only removed together with the name in front of it
@@ -4123,17 +4125,18 @@ nodeValue+outerHTML>/*click me', $str);
         ];
 
         foreach ($testArray as $str => $isXss) {
-            $antiXss = new AntiXSS();
-            $start = \microtime(true);
-            $result = $antiXss->xss_clean($str);
-            $duration = \microtime(true) - $start;
-
             $info = 'testing: ' . \substr($str, 0, 12) . '... (' . \strlen($str) . ' bytes)';
-            static::assertLessThan(5.0, $duration, $info);
+
+            $antiXss = new AntiXSS();
+            $output = $antiXss->xss_clean($str);
             static::assertSame($isXss, $antiXss->isXssFound(), $info);
             if ($isXss === false) {
-                static::assertSame($str, $result, $info);
+                static::assertSame($str, $output, $info);
             }
+
+            $result = $this->cleanInSeparateProcessWithoutCoverage($str);
+            static::assertSame($output, $result['output'], $info);
+            static::assertLessThan(5.0, $result['duration'], $info);
         }
 
         // the result is the same as before: a call in front of the last ")" is encoded, the rest is kept
@@ -4787,5 +4790,49 @@ nodeValue+outerHTML>/*click me', $str);
             \ini_set('pcre.jit', (string) $originalJit);
             \ini_set('pcre.backtrack_limit', (string) $originalBacktrackLimit);
         }
+    }
+
+    /**
+     * Clean a string in a separate PHP process without code coverage, for a time limit: under coverage (e.g. CI
+     * with "XDEBUG_MODE=coverage", above all Xdebug 2 on PHP 7.1) the loops of the filter in PHP code run many
+     * times slower, so a limit measured there says nothing about the code. The tests still clean the same input
+     * in this process too, so that coverage and mutation testing see that run.
+     *
+     * @param string $input
+     *
+     * @return array{duration: float, found: bool, output: string}
+     */
+    private function cleanInSeparateProcessWithoutCoverage($input)
+    {
+        $inputFile = (string) \tempnam(\sys_get_temp_dir(), 'anti_xss_input_');
+        $scriptFile = (string) \tempnam(\sys_get_temp_dir(), 'anti_xss_script_');
+        \file_put_contents($inputFile, $input);
+        \file_put_contents(
+            $scriptFile,
+            '<?php require ' . \var_export(\dirname(__DIR__) . '/vendor/autoload.php', true) . ';'
+            . '$input = (string) file_get_contents(' . \var_export($inputFile, true) . ');'
+            . '$antiXss = new \voku\helper\AntiXSS();'
+            . '$start = microtime(true);'
+            . '$output = $antiXss->xss_clean($input);'
+            . '$duration = microtime(true) - $start;'
+            . 'echo base64_encode(serialize(["duration" => $duration, "found" => $antiXss->isXssFound() === true, "output" => $output]));'
+        );
+
+        $output = [];
+        \exec(
+            'XDEBUG_MODE=off ' . \escapeshellarg(\PHP_BINARY)
+            . ' -d xdebug.coverage_enable=0 -d xdebug.default_enable=0 -d max_execution_time=0 '
+            . \escapeshellarg($scriptFile) . ' 2>&1',
+            $output,
+            $exitCode
+        );
+        \unlink($inputFile);
+        \unlink($scriptFile);
+
+        static::assertSame(0, $exitCode, \implode("\n", $output));
+        $result = \unserialize((string) \base64_decode((string) \end($output), true), ['allowed_classes' => false]);
+        static::assertIsArray($result, \implode("\n", $output));
+
+        return $result;
     }
 }
