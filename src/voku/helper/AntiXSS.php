@@ -3532,11 +3532,11 @@ final class AntiXSS
             }
 
             if ($found === true) {
-                $str = $this->_failClosedOnNull(\preg_replace(
+                $str = $this->_replace_up_to_last_closing_parenthesis(
                     '#(?<!\p{L})(' . \implode('|', $this->_naughty_javascript_patterns) . ')(\s*)\((.*)\)#uisU',
                     '\\1\\2&#40;\\3&#41;',
                     $str
-                ), $str);
+                );
             }
 
             // Pass 2 – English-word keywords: only match when "(" follows immediately (no whitespace),
@@ -3551,15 +3551,49 @@ final class AntiXSS
             }
 
             if ($found === true) {
-                $str = $this->_failClosedOnNull(\preg_replace(
+                $str = $this->_replace_up_to_last_closing_parenthesis(
                     '#(?<!\p{L})(' . \implode('|', $this->_naughty_javascript_patterns_strict) . ')\((.*)\)#uisU',
                     '\\1&#40;\\2&#41;',
                     $str
-                ), $str);
+                );
             }
         }
 
         return (string) $str;
+    }
+
+    /**
+     * "preg_replace()" for a regex whose matches end with a ")": only the part of the string up to its last ")" is
+     * searched, the rest is appended unchanged.
+     *
+     * <p>
+     * <br />
+     * INFO: No match can end after the last ")", but with the regex alone every keyword + "(" behind it is
+     *       scanned to the end of the string for a ")" (quadratic runtime, e.g. for "eval(eval(eval(..."); PCRE
+     *       only skips that scan by itself, if not more than ~500 KB follow (with "pcre.jit=1"). If PCRE fails,
+     *       the whole string is neutralized, see "_failClosedNeutralize()".
+     * </p>
+     *
+     * @param string $regex
+     * @param string $replacement
+     * @param string $str
+     *
+     * @return string
+     */
+    private function _replace_up_to_last_closing_parenthesis($regex, $replacement, $str)
+    {
+        // no match can end after the last ")"
+        $lastClosingParenthesis = \strrpos($str, ')');
+        if ($lastClosingParenthesis === false) {
+            return $str;
+        }
+
+        $tmp = \preg_replace($regex, $replacement, (string) \substr($str, 0, $lastClosingParenthesis + 1));
+        if ($tmp === null) {
+            return $this->_failClosedNeutralize($str);
+        }
+
+        return $tmp . \substr($str, $lastClosingParenthesis + 1);
     }
 
     /**

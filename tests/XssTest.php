@@ -3720,4 +3720,45 @@ nodeValue+outerHTML>/*click me', $str);
         static::assertSame(0, $exitCode, \implode("\n", $output));
         static::assertSame('OK', (string) \end($output));
     }
+
+    public function testNaughtyJavascriptKeywordsAfterTheLastClosingParenthesisAreNotQuadratic()
+    {
+        // > 500000 bytes of keyword + "(" with no ")" behind them: every keyword scanned to the end of the
+        // string for a ")" (took ~17 seconds for 600 KB and ~113 seconds for 1 MB before the fix)
+        $testArray = [
+            \str_repeat('eval(', 120000)        => false,
+            \str_repeat('alert(', 100000)       => false,
+            ')' . \str_repeat('eval(', 120000)  => false,
+            \str_repeat('eval(', 120000) . ')'  => true,
+            \str_repeat('alert(', 100000) . ')' => true,
+        ];
+
+        foreach ($testArray as $str => $isXss) {
+            $antiXss = new AntiXSS();
+            $start = \microtime(true);
+            $result = $antiXss->xss_clean($str);
+            $duration = \microtime(true) - $start;
+
+            $info = 'testing: ' . \substr($str, 0, 12) . '... (' . \strlen($str) . ' bytes)';
+            static::assertLessThan(5.0, $duration, $info);
+            static::assertSame($isXss, $antiXss->isXssFound(), $info);
+            if ($isXss === false) {
+                static::assertSame($str, $result, $info);
+            }
+        }
+
+        // the result is the same as before: a call in front of the last ")" is encoded, the rest is kept
+        $testArray = [
+            'eval(1) alert(2) eval('              => 'eval&#40;1&#41; alert&#40;2&#41; eval(',
+            'x eval (1) y) system (Linux) alert(' => 'x eval &#40;1&#41; y) system (Linux) alert(',
+            'foo(eval(bar(1)) baz('               => 'foo(eval&#40;bar(1&#41;) baz(',
+            'eval(alert(1) prompt('               => 'eval&#40;alert(1&#41; prompt(',
+            'alert(1'                             => 'alert(1',
+            ') eval(1'                            => ') eval(1',
+        ];
+
+        foreach ($testArray as $before => $after) {
+            static::assertSame($after, (new AntiXSS())->xss_clean($before), 'testing: ' . $before);
+        }
+    }
 }
