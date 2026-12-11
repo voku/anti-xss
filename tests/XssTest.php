@@ -3083,6 +3083,76 @@ nodeValue+outerHTML>/*click me', $str);
         );
     }
 
+    /**
+     * The UTF-8 clean-up at the start of "xss_clean()" must fail closed, if PCRE fails in the vendor method:
+     * without "ext-mbstring", "UTF8::replace_diamond_question_mark()" uses "UTF8::clean()", which casts a failed
+     * "preg_replace()" to "", so that the string was erased before the backup in "_do()" and "xss_clean()"
+     * returned the original, unchecked input (with "isXssFound() === false").
+     *
+     * INFO: in a separate process, because the support info of "UTF8" is changed here and so that the vendor
+     *       pattern is compiled with the given "pcre.jit" setting
+     *
+     * @dataProvider provideJitSettingsForUtf8CleanUp
+     *
+     * @runInSeparateProcess
+     *
+     * @preserveGlobalState disabled
+     *
+     * @param string $jit
+     *
+     * @return void
+     */
+    #[DataProvider('provideJitSettingsForUtf8CleanUp')]
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testUtf8CleanUpFailsClosedIfPcreFails($jit)
+    {
+        // the vendor method uses PCRE only without "ext-mbstring", so that path is forced here
+        UTF8::checkForSupport();
+        $property = new \ReflectionProperty(UTF8::class, 'SUPPORT');
+        if (\PHP_VERSION_ID < 80100) {
+            $property->setAccessible(true);
+        }
+        $property->setValue(null, ['mbstring' => false] + $property->getValue());
+
+        // INFO: 100 multi-byte chars in a row, so that one match of the vendor pattern needs more than 100 steps,
+        //       with and without the JIT
+        $script = '<script>alert(1)</script>';
+        $payload = \str_repeat('€', 100) . $script;
+
+        $originalJit = \ini_get('pcre.jit');
+        $originalBacktrackLimit = \ini_get('pcre.backtrack_limit');
+        \ini_set('pcre.jit', $jit);
+        \ini_set('pcre.backtrack_limit', '100');
+        try {
+            $antiXss = new AntiXSS();
+            $result = $antiXss->xss_clean($payload);
+            $xssFound = $antiXss->isXssFound();
+        } finally {
+            \ini_set('pcre.jit', (string) $originalJit);
+            \ini_set('pcre.backtrack_limit', (string) $originalBacktrackLimit);
+        }
+
+        static::assertFalse(\stripos($result, '<script'), $result);
+        static::assertTrue($xssFound);
+
+        // with the default limit, the padding is kept and only the script is removed
+        $antiXss = new AntiXSS();
+        static::assertSame(\str_repeat('€', 100), $antiXss->xss_clean($payload));
+        static::assertTrue($antiXss->isXssFound());
+    }
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function provideJitSettingsForUtf8CleanUp(): array
+    {
+        return [
+            'pcre.jit=0' => ['0'],
+            'pcre.jit=1' => ['1'],
+        ];
+    }
+
     public function testJsRemovalCallbackHandlesEmptyMatchDefensively()
     {
         $antiXss = new AntiXSS();

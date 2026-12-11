@@ -1069,7 +1069,14 @@ final class AntiXSS
         $str = \str_replace(["\x0D\x0C", "\x0C", "\x0B"], ["\n", "\n", "\t"], $str);
 
         // replace the diamond question mark (�) and invalid-UTF8 chars
-        $str = UTF8::replace_diamond_question_mark($str, '');
+        //
+        // INFO: without "ext-mbstring" the vendor method uses PCRE ("UTF8::clean()"), so it must fail closed, too
+        $str = $this->_failClosedVendorCall(
+            static function ($str) {
+                return UTF8::replace_diamond_question_mark($str, '');
+            },
+            $str
+        );
 
         // remove invisible characters (also url-encoded ones like "%00")
         $str = $this->_remove_invisible_characters($str);
