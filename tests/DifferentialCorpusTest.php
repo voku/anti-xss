@@ -26,6 +26,9 @@ use voku\helper\AntiXSS;
  * its value are removed inside of tags (like every evil attribute) and wherever an attribute name can start (at the
  * start, after whitespace, "/" or a quote), so e.g. ":srcdoc=" and "&lt;srcdoc=" in text are kept.
  *
+ * Updated for the check of the returned string for a tag that is still open at its end (1 of 2000 results changed,
+ * reviewed): '<a url(&quot;script&#x3a%0c&gt;' is encoded and reported, "&gt;" does not close the tag in the browser.
+ *
  * Regenerate the fixture (only for intended changes): ANTI_XSS_UPDATE_CORPUS=1 php vendor/bin/phpunit tests/DifferentialCorpusTest.php
  *
  * @internal

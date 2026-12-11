@@ -152,7 +152,7 @@ return [
   115 => '<div id="59"><div id="div1">&lt;input value="``=alert&#40;59&#41;"&gt;</div> <div id="div2"></div>//["\'`-->]]>]</div>',
   116 => '<div id="60"><div >XXX</div>//["\'`-->]]>]</div>',
   117 => '<div id="62">&lt;!-- IE 6-8 --&gt;
-<x \'="foo"><x foo=\'><img >
+<x \'="foo">&lt;x foo=\'><img >
 &lt;!-- IE 6-9 --&gt;
 &lt;! \'="foo"&gt;&lt;x foo=\'&gt;&lt;img \'&gt;
 &lt;? \'="foo"&gt;&lt;x foo=\'&gt;&lt;img \'&gt;//["\'`--&gt;]]&gt;]&lt;/div&gt;',

@@ -6856,8 +6856,8 @@
     },
     {
         "input": "<a url(&quot;script&#x3a%0c&gt;",
-        "output": "<a url(&quot;script&#x3a%0c&gt;",
-        "found": false
+        "output": "&lt;a url(&quot;script&#x3a%0c&gt;",
+        "found": true
     },
     {
         "input": "shadowrootmodejava+ADw-&colon;base64,base64,&lt;script",

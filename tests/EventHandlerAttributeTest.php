@@ -93,7 +93,7 @@ final class EventHandlerAttributeTest extends \PHPUnit\Framework\TestCase
             'webkit force touch event'      => ['<div onwebkitmouseforcedown="alert(1)">x</div>', '<div >x</div>', true],
             'future event'                  => ['<div onfutureevent="alert(1)">x</div>', '<div >x</div>', true],
             'future event, uppercase'       => ['<DIV ONFUTUREEVENT=1>x</DIV>', '<DIV >x</DIV>', true],
-            'unknown event after ">" value' => ['<x 1=">" onxxx=1 (text outside tag)', '<x 1=">"  (text outside tag)', true],
+            'unknown event after ">" value' => ['<x 1=">" onxxx=1 (text outside tag)', '&lt;x 1=">"  (text outside tag)', true],
             'other attributes are kept'     => ['<div class="keep" onfoo = "1" id=keep>x</div>', '<div class="keep"  id=keep>x</div>', true],
             'single-quoted value'           => ['<div onfoo=\'1\' class=keep>x</div>', '<div  class=keep>x</div>', true],
             'no whitespace after a value'   => ['<a href="#"onfoo=1>x</a>', '<a href="#">x</a>', true],

@@ -3673,6 +3673,139 @@ final class AntiXSS
     }
 
     /**
+     * Encode the "<" of every html-tag that is still open at the end of the string (e.g. "<a &gt;" or "<b title='>"),
+     * otherwise whatever the page prints next (e.g. the next cleaned value) would become a part of this tag.
+     *
+     * <p>
+     * <br />
+     * INFO: The check in "_sanitize_naughty_html()" works on the decoded string and takes the first ">" as the end
+     *       of a tag. But for the browser e.g. "&gt;", "%3E" or "+AD4-" is no ">", and a ">" inside of a quoted
+     *       attribute value does not close the tag. So the string that "xss_clean()" returns is checked here, with the
+     *       states of the HTML tokenizer (WHATWG HTML, "Tokenization") and without PCRE.
+     *
+     *       Like in "_remove_event_handler_attributes()", the tokenizer starts at *every* "<" or "</" + ASCII letter
+     *       (also inside of attribute values, comments, "<xmp>", ...), because what a "<" means depends on markup
+     *       that is not parsed here, e.g. an unclosed "<xmp>" in the value that the page prints in front of this one.
+     *
+     *       Runtime: a scan stops at a "before attribute name" position that an earlier scan already reached (the
+     *       rest of the tag is the same), and a start inside of an already scanned tag name has the same result. If
+     *       the scanned bytes still exceed a linear budget, every "<" from there on is encoded ("fail closed").
+     * </p>
+     *
+     * @param string $str
+     *
+     * @return string
+     */
+    private function _encode_open_html_tags($str)
+    {
+        $length = \strlen($str);
+        $whitespace = " \t\n\f\r";
+        $budget = 8 * $length + 4096;
+
+        // INFO: a longer tag name can not be in "_do_not_close_html_tags"
+        $doNotCloseMaxLength = 0;
+        foreach ($this->_do_not_close_html_tags as $doNotCloseHtmlTag) {
+            $doNotCloseMaxLength = \max($doNotCloseMaxLength, \strlen((string) $doNotCloseHtmlTag));
+        }
+
+        // bitmap: "\1" (closed) or "\2" (open) at the positions where a scan was in the "before attribute name" state
+        $visited = null;
+
+        $result = '';
+        $offset = 0;
+        $tagNameEnd = -1;
+        $tagState = "\1";
+        $pos = 0;
+        while (($lt = \strpos($str, '<', $pos)) !== false) {
+            $pos = $lt + 1;
+
+            // "tag open" and "end tag open state": only "<" or "</" + ASCII letter starts a tag
+            $nameStart = ($str[$pos] ?? '') === '/' ? $pos + 1 : $pos;
+            $char = $str[$nameStart] ?? '';
+            if (!(($char >= 'a' && $char <= 'z') || ($char >= 'A' && $char <= 'Z'))) {
+                continue;
+            }
+
+            // "tag name state": a start inside of an already scanned tag name has the same tag name end -> same result
+            if ($nameStart >= $tagNameEnd) {
+                $tagNameEnd = $nameStart + \strcspn($str, $whitespace . '/>', $nameStart);
+                $budget -= $tagNameEnd - $nameStart;
+
+                // INFO: the first run looks for the ">" of this tag, the second run saves the result at its positions
+                for ($run = 0; $run < 2; ++$run) {
+                    $i = $tagNameEnd;
+                    while (true) {
+                        if ($budget < 0) {
+                            $result .= \substr($str, $offset, $lt - $offset);
+
+                            return $result . \str_replace('<', '&lt;', \substr($str, $lt));
+                        }
+
+                        // "before attribute name", "self-closing start tag" and "after attribute value (quoted)" state
+                        $attrStart = $i;
+                        $i += \strspn($str, $whitespace . '/', $i);
+                        if ($i >= $length || $str[$i] === '>') {
+                            $tagState = $i >= $length ? "\2" : "\1";
+
+                            break;
+                        }
+
+                        if ($visited === null) {
+                            $visited = \str_repeat("\0", $length);
+                        } elseif ($visited[$i] !== "\0") {
+                            // an earlier scan was here in the same state, so it already checked the rest of this tag
+                            $tagState = $visited[$i];
+
+                            break;
+                        }
+
+                        if ($run === 1) {
+                            $visited[$i] = $tagState;
+                        }
+
+                        // "attribute name" (the first char can be "=") and "after attribute name state"
+                        $i += 1 + \strcspn($str, $whitespace . '/>=', $i + 1);
+                        $i += \strspn($str, $whitespace, $i);
+                        if ($i < $length && $str[$i] === '=') {
+                            // "before attribute value state"
+                            ++$i;
+                            $i += \strspn($str, $whitespace, $i);
+                            if ($i < $length && ($str[$i] === '"' || $str[$i] === '\'')) {
+                                // "attribute value (double-quoted / single-quoted) state": a ">" is a part of the value
+                                $closingQuote = \strpos($str, $str[$i], $i + 1);
+                                $i = $closingQuote === false ? $length : $closingQuote + 1;
+                            } else {
+                                // "attribute value (unquoted) state"
+                                $i += \strcspn($str, $whitespace . '>', $i);
+                            }
+                        }
+
+                        // INFO: every scanned byte is charged against the budget (+ 1 per step for the constant work)
+                        $budget -= $i - $attrStart + 1;
+                    }
+                }
+            }
+
+            // INFO: the tags from "addDoNotCloseHtmlTags()" are kept, like in "_sanitize_naughty_html()"
+            $tagNameLength = $tagNameEnd - $nameStart;
+            if (
+                $tagState === "\2"
+                &&
+                (
+                    $tagNameLength > $doNotCloseMaxLength
+                    ||
+                    !\in_array(\substr($str, $nameStart, $tagNameLength), $this->_do_not_close_html_tags, true)
+                )
+            ) {
+                $result .= \substr($str, $offset, $lt - $offset) . '&lt;';
+                $offset = $pos;
+            }
+        }
+
+        return $offset === 0 ? $str : $result . \substr($str, $offset);
+    }
+
+    /**
      * Sanitize naughty HTML.
      *
      * <p>
@@ -4499,22 +4632,31 @@ final class AntiXSS
             $str = $old_str_backup;
         }
 
-        // A "<" as the last char is no tag for "_sanitize_naughty_html()" (there is nothing behind it), but the
-        // page continues behind the returned string: if the next output starts with a tag name, e.g. a second
-        // cleaned string like 'script src=//example.com/x.js>', then both form a tag that neither call has
-        // seen. So it's encoded like every other tag that is still open at the end of the string (e.g. "<b"),
-        // also if nothing else was found and the original string would be returned.
-        //
-        // INFO: a nested call only gets a part of the string (e.g. an attribute value), which does not end there
+        // INFO: the next two steps are not for a nested "xss_clean()"-call, its result (e.g. an attribute value) is
+        //       a part of the string that is checked here, and it does not end there
         if (
             $this->_nested_clean_depth === 0
             &&
             \is_string($str)
             &&
-            \substr($str, -1) === '<'
+            \strpos($str, '<') !== false
         ) {
-            $this->_xss_found = true;
-            $str = \substr($str, 0, -1) . '&lt;';
+            // encode the html-tags that are still open at the end of the returned string
+            $strTmp = $this->_encode_open_html_tags($str);
+            if ($strTmp !== $str) {
+                $this->_xss_found = true;
+                $str = $strTmp;
+            }
+
+            // A "<" as the last char is no tag for "_sanitize_naughty_html()" (there is nothing behind it), but the
+            // page continues behind the returned string: if the next output starts with a tag name, e.g. a second
+            // cleaned string like 'script src=//example.com/x.js>', then both form a tag that neither call has
+            // seen. So it's encoded like every other tag that is still open at the end of the string (e.g. "<b"),
+            // also if nothing else was found and the original string would be returned.
+            if (\substr($str, -1) === '<') {
+                $this->_xss_found = true;
+                $str = \substr($str, 0, -1) . '&lt;';
+            }
         }
 
         return $str;
