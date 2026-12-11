@@ -4748,4 +4748,44 @@ nodeValue+outerHTML>/*click me', $str);
         static::assertSame($harmless, $antiXss->xss_clean($harmless));
         static::assertFalse($antiXss->isXssFound());
     }
+
+    /**
+     * The fallbacks that only run if PCRE fails (e.g. "pcre.backtrack_limit" exhausted): the result must be the
+     * fail-closed one, and the style-attribute fallback must keep the tag in front of the removed attribute.
+     */
+    public function testPcreFailureFallbacksOfStyleRemovalAndNaughtyJavascript()
+    {
+        $originalJit = \ini_get('pcre.jit');
+        $originalBacktrackLimit = \ini_get('pcre.backtrack_limit');
+
+        try {
+            $antiXss = new AntiXSS();
+            $antiXss->setReplacement('[R]');
+
+            // the one-pass regex for the style-attributes needs more steps than the limit in this long tag, the
+            // fallback regex removes the attribute (and the next pass fails, so the string is neutralized)
+            \ini_set('pcre.jit', '1');
+            \ini_set('pcre.backtrack_limit', '1000');
+            $before = '<b ' . \str_repeat('x', 5000) . ' style="a" title="t">y</b>';
+            static::assertSame(
+                '&lt;b ' . \str_repeat('x', 5000) . ' [R] title=&quot;t&quot;&gt;y&lt;/b&gt;',
+                $this->invokeMethod($antiXss, '_remove_evil_attributes', [$before])
+            );
+
+            // if the regex fails on the part up to the last ")", the whole string is neutralized (and the rest
+            // behind the ")" is not returned alone)
+            \ini_set('pcre.jit', '0');
+            static::assertSame(
+                '&lt;' . \str_repeat('a', 30) . 'c b) &lt;tail',
+                $this->invokeMethod(
+                    $antiXss,
+                    '_replace_up_to_last_closing_parenthesis',
+                    ['/(?:a|a)*b/', 'X', '<' . \str_repeat('a', 30) . 'c b) <tail']
+                )
+            );
+        } finally {
+            \ini_set('pcre.jit', (string) $originalJit);
+            \ini_set('pcre.backtrack_limit', (string) $originalBacktrackLimit);
+        }
+    }
 }
