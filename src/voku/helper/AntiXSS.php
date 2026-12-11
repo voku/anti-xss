@@ -62,12 +62,51 @@ final class AntiXSS
     private const ENCODED_URL_WHITESPACE_REGEX = '&tab;|&newline;|&\#0*+(?:9|10|13)(?:;|(?![0-9]))|&\#x0*+[9ad](?:;|(?![0-9a-f]))';
 
     /**
+     * The name (key) of the "never allowed"-rule for "data:...base64,", as in older versions.
+     */
+    private const NEVER_ALLOWED_REGEX_DATA_BASE64 = "([\"'])?d[\t\n\r]*+a[\t\n\r]*+t[\t\n\r]*+a\\s*:\\s*(?!image\\s*+\\/\\s*+(?!s[\t\n\r]*+v[\t\n\r]*+g))[^\1]*?base64[^\1]*?,[^\1]*?\1?";
+
+    /**
+     * The name (key) of the "never allowed"-rule for 'src="...js"', as in older versions.
+     */
+    private const NEVER_ALLOWED_REGEX_SRC_JS = 'src\\=(?<wrapper>[\'|"]).*\\.js(?:\\g{wrapper})';
+
+    /**
+     * The regexes that are used for these rules: the names stay the same (so that "removeNeverAllowedRegex()" with
+     * the name still removes the rule), but the regexes are faster.
+     *
+     * INFO: "data:": "(*COMMIT)" -> if there is no "base64" + "," after one "data:", then there is none after the
+     *       following ones, so the rest of the string is scanned only once (and not again from every "data:");
+     *       and only the first "base64" is used, a "," after a later one is also a "," after the first one. The
+     *       same goes for "ba\tse64", "_compact_exploded_javascript()" does not re-join that word in front of a
+     *       space (e.g. "data:text/html;ba\tse64 ,...", the browser ignores the space before the ",").
+     *
+     * INFO: "src=": one regex per wrapper + "(*COMMIT)" -> if there is no '.js"' after one 'src="', then there is
+     *       none after the following ones, so the rest of the string is scanned only once
+     */
+    private const NEVER_ALLOWED_REGEX_IMPLEMENTATIONS = [
+        self::NEVER_ALLOWED_REGEX_DATA_BASE64 => [
+            "([\"'])?d[\t\n\r]*+a[\t\n\r]*+t[\t\n\r]*+a\\s*:\\s*(?!image\\s*+\\/\\s*+(?!s[\t\n\r]*+v[\t\n\r]*+g))(*COMMIT)(?>.*?b[\t\n\r]*+a[\t\n\r]*+s[\t\n\r]*+e[\t\n\r]*+6[\t\n\r]*+4).*?,",
+        ],
+        self::NEVER_ALLOWED_REGEX_SRC_JS => [
+            'src\\="(*COMMIT).*\\.js"',
+            'src\\=\'(*COMMIT).*\\.js\'',
+            'src\\=\\|(*COMMIT).*\\.js\\|',
+        ],
+    ];
+
+    /**
      * Max. number of cached results of nested "xss_clean()"-calls (per "xss_clean()"-call).
      *
-     * INFO: a result needs ~100 bytes, so the cache is limited to a few MB; the values that do not fit into it
-     *       anymore are cleaned on every pass again (like without the cache)
+     * INFO: an entry needs ~100 bytes + its clean value; the values that do not fit into the cache anymore (see
+     *       also "MAX_NESTED_CLEAN_CACHE_BYTES") are cleaned on every pass again (like without the cache)
      */
     private const MAX_NESTED_CLEAN_CACHE_SIZE = 50000;
+
+    /**
+     * Max. bytes of the clean values (+ ~100 bytes per entry) in the cache of nested "xss_clean()"-calls.
+     */
+    private const MAX_NESTED_CLEAN_CACHE_BYTES = 8388608;
 
     /**
      * Placeholders for "&lt;" and "&gt;", while the rest of a tag is decoded.
@@ -654,6 +693,13 @@ final class AntiXSS
     private $_cache_nested_clean;
 
     /**
+     * Bytes in "_cache_nested_clean" (key "bytes"); an object, so that it is shared with the clones.
+     *
+     * @var \ArrayObject<string, int>|null
+     */
+    private $_cache_nested_clean_bytes;
+
+    /**
      * @var string
      */
     private $_cache_evil_attributes_regex_string = '';
@@ -921,14 +967,17 @@ final class AntiXSS
      */
     private function _nested_clean($str)
     {
-        if ($this->_cache_nested_clean === null) {
+        if ($this->_cache_nested_clean === null || $this->_cache_nested_clean_bytes === null) {
             $this->_cache_nested_clean = new \ArrayObject();
+            $this->_cache_nested_clean_bytes = new \ArrayObject(['bytes' => 0]);
         }
+        $cache = $this->_cache_nested_clean;
+        $cacheBytes = $this->_cache_nested_clean_bytes;
 
         // the result also depends on the depth (see "MAX_NESTED_CLEAN_DEPTH")
         $cacheKey = $this->_nested_clean_depth . \hash('sha256', $str, true);
-        if (isset($this->_cache_nested_clean[$cacheKey])) {
-            return $this->_cache_nested_clean[$cacheKey];
+        if (isset($cache[$cacheKey])) {
+            return $cache[$cacheKey];
         }
 
         $tmpAntiXss = $this->_clone_for_nested_clean();
@@ -937,8 +986,10 @@ final class AntiXSS
             $strClean = false;
         }
 
-        if (\count($this->_cache_nested_clean) < self::MAX_NESTED_CLEAN_CACHE_SIZE) {
-            $this->_cache_nested_clean[$cacheKey] = $strClean;
+        $bytes = $cacheBytes['bytes'] + 100 + ($strClean === false ? 0 : \strlen($strClean));
+        if (\count($cache) < self::MAX_NESTED_CLEAN_CACHE_SIZE && $bytes <= self::MAX_NESTED_CLEAN_CACHE_BYTES) {
+            $cache[$cacheKey] = $strClean;
+            $cacheBytes['bytes'] = $bytes;
         }
 
         return $strClean;
@@ -2241,22 +2292,17 @@ final class AntiXSS
             //
             // INFO: browsers remove tabs and newlines in URLs, so "da\tta:" is "data:" and "image/s\nvg" is "image/svg"
             //
-            // INFO: "(*COMMIT)" -> if there is no "base64" + "," after one "data:", then there is none after the
-            //       following ones, so the rest of the string is scanned only once (and not again from every "data:");
-            //       and only the first "base64" is used, a "," after a later one is also a "," after the first one
-            //
-            // INFO: the same goes for "ba\tse64", "_compact_exploded_javascript()" does not re-join that word in front
-            //       of a space (e.g. "data:text/html;ba\tse64 ,...", the browser ignores the space before the ",")
-            "([\"'])?d[\t\n\r]*+a[\t\n\r]*+t[\t\n\r]*+a\s*:\s*(?!image\s*+\/\s*+(?!s[\t\n\r]*+v[\t\n\r]*+g))(*COMMIT)(?>.*?b[\t\n\r]*+a[\t\n\r]*+s[\t\n\r]*+e[\t\n\r]*+6[\t\n\r]*+4).*?," => $replacement,
+            // INFO: the key is the name of the rule (for "removeNeverAllowedRegex()"), the regex that is used is in
+            //       "NEVER_ALLOWED_REGEX_IMPLEMENTATIONS"
+            self::NEVER_ALLOWED_REGEX_DATA_BASE64 => $replacement,
             // old IE, old Netscape
             'expres(?:\\\\|\s)*sion\s*(?:\(|&\#40;)' => $replacement,
             // src="js"
             //
-            // INFO: one regex per wrapper + "(*COMMIT)" -> if there is no '.js"' after one 'src="', then there is none
-            //       after the following ones, so the rest of the string is scanned only once
-            'src\="(*COMMIT).*\.js"'    => $replacement,
-            'src\=\'(*COMMIT).*\.js\'' => $replacement,
-            'src\=\|(*COMMIT).*\.js\|' => $replacement,
+            //
+            // INFO: the key is the name of the rule (for "removeNeverAllowedRegex()"), the regexes that are used are
+            //       in "NEVER_ALLOWED_REGEX_IMPLEMENTATIONS"
+            self::NEVER_ALLOWED_REGEX_SRC_JS => $replacement,
             // comments
             '<!--(.*)-->' => '&lt;!--$1--&gt;',
             '<!--'        => '&lt;!--',
@@ -2273,7 +2319,14 @@ final class AntiXSS
         $regexReplacements = [];
 
         $regexStandalone = [];
+        $neverAllowedRegex = [];
         foreach ($this->_never_allowed_regex as $regex => $replacement) {
+            foreach (self::NEVER_ALLOWED_REGEX_IMPLEMENTATIONS[$regex] ?? [$regex] as $regexImplementation) {
+                $neverAllowedRegex[] = [$regexImplementation, $replacement];
+            }
+        }
+
+        foreach ($neverAllowedRegex as [$regex, $replacement]) {
             if ($replacement === $this->_replacement) {
                 // INFO: a start-of-pattern directive (e.g. "(*UCP)") is only valid at the start of a pattern, and a
                 //       backtracking verb (e.g. "(*COMMIT)") would also end the search for the other regexes
@@ -4719,88 +4772,97 @@ final class AntiXSS
         // the results of the nested calls are only valid for this call (the settings can be changed afterwards)
         if ($this->_nested_clean_depth === 0) {
             $this->_cache_nested_clean = null;
+            $this->_cache_nested_clean_bytes = null;
         }
 
-        // process
-        $this->_script_tag_removal_passes = 0;
-        $this->_main_loop_passes = 0;
-        $iterations = 0;
-        do {
-            $this->_guardAgainstNonConvergingLoop($iterations, __METHOD__);
-            $old_str = $str;
-            $str = $this->_do($str);
-        } while (
-            $old_str !== $str
-            &&
-            // INFO: otherwise only plain text is left ("_failClosedPlainText()"), and "_do()" would just decode
-            //       it again and again (e.g. one layer of "%%:3A3A" per call)
-            $this->_main_loop_passes <= self::MAX_MAIN_LOOP_PASSES
-        );
+        try {
+            // process
+            $this->_script_tag_removal_passes = 0;
+            $this->_main_loop_passes = 0;
+            $iterations = 0;
+            do {
+                $this->_guardAgainstNonConvergingLoop($iterations, __METHOD__);
+                $old_str = $str;
+                $str = $this->_do($str);
+            } while (
+                $old_str !== $str
+                &&
+                // INFO: otherwise only plain text is left ("_failClosedPlainText()"), and "_do()" would just decode
+                //       it again and again (e.g. one layer of "%%:3A3A" per call)
+                $this->_main_loop_passes <= self::MAX_MAIN_LOOP_PASSES
+            );
 
-        // A raw ESC byte is removed by the cleaning above, but on pages decoded as ISO-2022-JP the browser
-        // also drops its escape sequences ("ESC ( B", "ESC ( J", "ESC ( I", "ESC $ @", "ESC $ B"), so that e.g.
-        // "<scr\x1B(Bipt>" becomes "<script>" there. So we must not return the original (unchecked) bytes in
-        // this case. Other ESC sequences (e.g. ANSI colors "ESC [ 32 m") are shown as U+FFFD, so they are kept.
-        if (
-            \strpos((string) $old_str_backup, "\x1B") !== false
-            &&
-            \preg_match('/\x1B[($]/', (string) $old_str_backup) !== 0
-        ) {
-            $this->_xss_found = true;
-        }
+            // A raw ESC byte is removed by the cleaning above, but on pages decoded as ISO-2022-JP the browser
+            // also drops its escape sequences ("ESC ( B", "ESC ( J", "ESC ( I", "ESC $ @", "ESC $ B"), so that e.g.
+            // "<scr\x1B(Bipt>" becomes "<script>" there. So we must not return the original (unchecked) bytes in
+            // this case. Other ESC sequences (e.g. ANSI colors "ESC [ 32 m") are shown as U+FFFD, so they are kept.
+            if (
+                \strpos((string) $old_str_backup, "\x1B") !== false
+                &&
+                \preg_match('/\x1B[($]/', (string) $old_str_backup) !== 0
+            ) {
+                $this->_xss_found = true;
+            }
 
-        // keep the old value, if there wasn't any XSS attack
-        if ($this->isXssFound() !== true) {
-            $str_checked = $str;
-            $str = $old_str_backup;
+            // keep the old value, if there wasn't any XSS attack
+            if ($this->isXssFound() !== true) {
+                $str_checked = $str;
+                $str = $old_str_backup;
 
-            // INFO: the filters ran on the normalized and decoded copy, in which e.g. "&quot;", "%3E" or a no-break
-            //       space became a quote, a ">" or a space, so that in the original (which the browser gets) a tag
-            //       or an attribute value can end somewhere else: the attribute filters depend on that, so they
-            //       must not find anything in the original, too
-            $str_original = (string) $old_str_backup;
-            if ($str_original !== $str_checked) {
-                $strTmp = $this->_remove_attributes_from_original($str_original);
-                if ($strTmp !== $str_original) {
-                    // removing the attributes formed new ones: fail closed (so that the recursion is limited)
-                    if ($this->_remove_attributes_from_original($strTmp) !== $strTmp) {
-                        $strTmp = $this->_failClosedNeutralize($strTmp);
+                // INFO: the filters ran on the normalized and decoded copy, in which e.g. "&quot;", "%3E" or a no-break
+                //       space became a quote, a ">" or a space, so that in the original (which the browser gets) a tag
+                //       or an attribute value can end somewhere else: the attribute filters depend on that, so they
+                //       must not find anything in the original, too
+                $str_original = (string) $old_str_backup;
+                if ($str_original !== $str_checked) {
+                    $strTmp = $this->_remove_attributes_from_original($str_original);
+                    if ($strTmp !== $str_original) {
+                        // removing the attributes formed new ones: fail closed (so that the recursion is limited)
+                        if ($this->_remove_attributes_from_original($strTmp) !== $strTmp) {
+                            $strTmp = $this->_failClosedNeutralize($strTmp);
+                        }
+
+                        $str = $this->xss_clean($strTmp);
+                        $this->_xss_found = true;
                     }
-
-                    $str = $this->xss_clean($strTmp);
-                    $this->_xss_found = true;
                 }
             }
-        }
 
-        // INFO: the next two steps are not for a nested "xss_clean()"-call, its result (e.g. an attribute value) is
-        //       a part of the string that is checked here, and it does not end there
-        if (
-            $this->_nested_clean_depth === 0
-            &&
-            /* @phpstan-ignore-next-line | the input is not checked against the phpdoc type (e.g. an int) */
-            \is_string($str)
-            &&
-            \strpos($str, '<') !== false
-        ) {
-            // encode the html-tags that are still open at the end of the returned string
-            $strTmp = $this->_encode_open_html_tags($str);
-            if ($strTmp !== $str) {
-                $this->_xss_found = true;
-                $str = $strTmp;
+            // INFO: the next two steps are not for a nested "xss_clean()"-call, its result (e.g. an attribute value) is
+            //       a part of the string that is checked here, and it does not end there
+            if (
+                $this->_nested_clean_depth === 0
+                &&
+                /* @phpstan-ignore-next-line | the input is not checked against the phpdoc type (e.g. an int) */
+                \is_string($str)
+                &&
+                \strpos($str, '<') !== false
+            ) {
+                // encode the html-tags that are still open at the end of the returned string
+                $strTmp = $this->_encode_open_html_tags($str);
+                if ($strTmp !== $str) {
+                    $this->_xss_found = true;
+                    $str = $strTmp;
+                }
+
+                // A "<" as the last char is no tag for "_sanitize_naughty_html()" (there is nothing behind it), but the
+                // page continues behind the returned string: if the next output starts with a tag name, e.g. a second
+                // cleaned string like 'script src=//example.com/x.js>', then both form a tag that neither call has
+                // seen. So it's encoded like every other tag that is still open at the end of the string (e.g. "<b"),
+                // also if nothing else was found and the original string would be returned.
+                if (\substr($str, -1) === '<') {
+                    $this->_xss_found = true;
+                    $str = \substr($str, 0, -1) . '&lt;';
+                }
             }
 
-            // A "<" as the last char is no tag for "_sanitize_naughty_html()" (there is nothing behind it), but the
-            // page continues behind the returned string: if the next output starts with a tag name, e.g. a second
-            // cleaned string like 'script src=//example.com/x.js>', then both form a tag that neither call has
-            // seen. So it's encoded like every other tag that is still open at the end of the string (e.g. "<b"),
-            // also if nothing else was found and the original string would be returned.
-            if (\substr($str, -1) === '<') {
-                $this->_xss_found = true;
-                $str = \substr($str, 0, -1) . '&lt;';
+            return $str;
+        } finally {
+            // the cache is not needed anymore (and must not keep e.g. the values of a big document after the call)
+            if ($this->_nested_clean_depth === 0) {
+                $this->_cache_nested_clean = null;
+                $this->_cache_nested_clean_bytes = null;
             }
         }
-
-        return $str;
     }
 }

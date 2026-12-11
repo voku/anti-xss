@@ -3105,6 +3105,15 @@ nodeValue+outerHTML>/*click me', $str);
 
         // the clones use the cache of the "xss_clean()"-call, too: at most one result per nesting level and pass
         // (the values change while the main loop still decodes them)
+        //
+        // INFO: "xss_clean()" releases the cache at its end, so the passes of its main loop are run here
+        $antiXss = new AntiXSS();
+        $strPass = $str;
+        $passes = 0;
+        do {
+            $strBefore = $strPass;
+            $strPass = $this->invokeMethod($antiXss, '_do', [$strPass]);
+        } while ($strBefore !== $strPass && ++$passes <= 12);
         $cacheCount = \count($this->invokeProperty($antiXss, '_cache_nested_clean'));
         static::assertGreaterThan(0, $cacheCount);
         static::assertLessThanOrEqual(2 * 11, $cacheCount);
@@ -4089,11 +4098,12 @@ nodeValue+outerHTML>/*click me', $str);
         static::assertSame('<a >', $antiXss->xss_clean('<a title=&aa&quot&aa&QUOT;&zz>'));
         static::assertTrue($antiXss->isXssFound());
 
-        // 1.5 MB of "&aa" in one tag, in its own PHP process (without Xdebug): the match-arrays of
-        // "preg_match_all()" in "_entity_decode()" needed ~40x the input (67 MB), now the peak is ~11 MB
+        // 1.5 MB of "&aa;" (an unknown name, so it is kept) in one tag, in its own PHP process (without Xdebug):
+        // with "preg_match_all()" in "_entity_decode()" the match-arrays of these names need more than the 32 MB,
+        // so each name is matched one by one
         $script = '<?php require ' . \var_export(\dirname(__DIR__) . '/vendor/autoload.php', true) . ';'
                   . '$antiXss = new \voku\helper\AntiXSS();'
-                  . '$input = "<b " . str_repeat("&aa", 500000) . ">";'
+                  . '$input = "<b " . str_repeat("&aa;", 375000) . ">";'
                   . 'echo $antiXss->xss_clean($input) === $input && !$antiXss->isXssFound() ? "OK" : "CHANGED";';
 
         $file = (string) \tempnam(\sys_get_temp_dir(), 'anti_xss_memory_');
@@ -4827,6 +4837,63 @@ nodeValue+outerHTML>/*click me', $str);
             '<b ' . \str_repeat('x', 5000) . ' [R] title="t">y</b>',
             $this->invokeMethod($antiXss, '_remove_evil_attributes', [$before])
         );
+    }
+
+    public function testNeverAllowedRulesCanStillBeRemovedByTheirOldNames()
+    {
+        $dataRule = "([\"'])?d[\t\n\r]*+a[\t\n\r]*+t[\t\n\r]*+a\\s*:\\s*(?!image\\s*+\\/\\s*+(?!s[\t\n\r]*+v[\t\n\r]*+g))[^\1]*?base64[^\1]*?,[^\1]*?\1?";
+        $srcRule = 'src\\=(?<wrapper>[\'|"]).*\\.js(?:\g{wrapper})';
+
+        $str = 'see src="guide.js" and data:text/plain;base64,SGk=';
+
+        $antiXss = new AntiXSS();
+        static::assertSame('see  and SGk=', $antiXss->xss_clean($str));
+
+        $antiXss = new AntiXSS();
+        $antiXss->removeNeverAllowedRegex([$srcRule => '']);
+        static::assertSame('see src="guide.js" and SGk=', $antiXss->xss_clean($str));
+
+        $antiXss->removeNeverAllowedRegex([$dataRule]);
+        static::assertSame($str, $antiXss->xss_clean($str));
+        static::assertFalse($antiXss->isXssFound());
+    }
+
+    public function testTheCacheOfTheNestedCallsIsReleasedAfterTheCall()
+    {
+        $antiXss = new AntiXSS();
+        static::assertSame('<a href="#">">x</a>', $antiXss->xss_clean('<a href="#" title="<img src=x onerror=alert(1)>">x</a>'));
+        static::assertTrue($antiXss->isXssFound());
+
+        static::assertNull($this->invokeProperty($antiXss, '_cache_nested_clean'));
+        static::assertNull($this->invokeProperty($antiXss, '_cache_nested_clean_bytes'));
+    }
+
+    public function testTheCacheOfTheNestedCallsIsLimitedInBytes()
+    {
+        $str = '<a href="#" title="<img src=x onerror=alert(1)>">x</a>';
+        $antiXss = new AntiXSS();
+        $expected = $this->invokeMethod($antiXss, '_do', [$str]);
+
+        // a cache that is (almost) full: the results are not stored anymore, but they are the same
+        $antiXss = new AntiXSS();
+        $cache = new \ArrayObject();
+        $cacheBytes = new \ArrayObject(['bytes' => 8388608 - 99]);
+        foreach (['_cache_nested_clean' => $cache, '_cache_nested_clean_bytes' => $cacheBytes] as $name => $value) {
+            $property = new \ReflectionProperty(AntiXSS::class, $name);
+            if (\PHP_VERSION_ID < 80100) {
+                $property->setAccessible(true);
+            }
+            $property->setValue($antiXss, $value);
+        }
+        static::assertSame($expected, $this->invokeMethod($antiXss, '_do', [$str]));
+        static::assertCount(0, $cache);
+        static::assertSame(8388608 - 99, $cacheBytes['bytes']);
+
+        // with space for the results
+        $antiXss = new AntiXSS();
+        static::assertSame($expected, $this->invokeMethod($antiXss, '_do', [$str]));
+        static::assertGreaterThan(0, \count($this->invokeProperty($antiXss, '_cache_nested_clean')));
+        static::assertGreaterThan(0, $this->invokeProperty($antiXss, '_cache_nested_clean_bytes')['bytes']);
     }
 
     public function testTagsThatAreChangedAfterTheirJavascriptCheckAreNotKeptInTheCache()
