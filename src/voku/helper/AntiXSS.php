@@ -1681,8 +1681,12 @@ final class AntiXSS
         $flags = ENT_QUOTES | ENT_HTML5 | ENT_DISALLOWED | ENT_SUBSTITUTE;
 
         // decode-again, for e.g. HHVM or miss configured applications ...
+        //
+        // INFO: only references with ";" are replaced below, so only these are collected: a name without ";" (e.g.
+        //       "&amp ") was searched as "&amp;" in the whole string, and "str_ireplace()" then decoded one layer of
+        //       e.g. "&aMp;aMp;aMp;" per call, so one (expensive) pass of the loop in "xss_clean()" per layer
         $entityMatches = \strpos($str, '&') !== false
-            ? \preg_match_all('/(?<html_entity>&[A-Za-z]{2,};{0})/', $str, $matches)
+            ? \preg_match_all('/(?<html_entity>&[A-Za-z]{2,};)/', $str, $matches)
             : 0;
         if ($entityMatches === false) {
             return $this->_failClosedNeutralize($str);
@@ -1761,7 +1765,6 @@ final class AntiXSS
             $search = [];
             $replace = [];
             foreach ($matches['html_entity'] as $match) {
-                $match .= ';';
                 if (isset($HTML_ENTITIES_CACHE[$match])) {
                     $search[$match] = $match;
                     $replace[$match] = $HTML_ENTITIES_CACHE[$match];

@@ -2963,6 +2963,26 @@ nodeValue+outerHTML>/*click me', $str);
         static::assertFalse($antiXss->isXssFound());
     }
 
+    public function testEntityDecodeOnlyReplacesReferencesWithSemicolon()
+    {
+        $antiXss = new AntiXSS();
+
+        // a name without ";" is not replaced, so it must not decode other spellings of the reference, that are no
+        // references for a browser ...
+        static::assertSame('&amp &aMp;aMp;aMp;x;', $this->invokeMethod($antiXss, '_entity_decode', ['&amp &aMp;aMp;aMp;x;']));
+        static::assertSame('&colon javascript&COLON;', $this->invokeMethod($antiXss, '_entity_decode', ['&colon javascript&COLON;']));
+
+        // ... but the references with ";" are still decoded
+        static::assertSame("a\tb\nc\td", $this->invokeMethod($antiXss, '_entity_decode', ['a&tab;b&newline;c&TAB;d']));
+
+        // before, one layer of "&aMp;aMp;aMp;" was decoded per pass of the main loop (CPU DoS), and more than 97 layers
+        // ended in the "non-converging sanitization loop" exception
+        $html = '<i &amp &aMp;' . \str_repeat('aMp;', 150) . 'x;>';
+        $antiXss = new AntiXSS();
+        static::assertSame($html, $antiXss->xss_clean($html));
+        static::assertFalse($antiXss->isXssFound());
+    }
+
     /**
      * Call protected/private method of a class.
      *
