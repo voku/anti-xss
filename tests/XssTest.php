@@ -2940,6 +2940,75 @@ nodeValue+outerHTML>/*click me', $str);
         static::assertTrue($antiXss->isXssFound());
     }
 
+    public function testNestedCleanOfAttributeValuesIsNotRepeatedOnEveryPass()
+    {
+        // only one escape step of "%25u0025...u0041" is decoded per pass, and every pass cleaned the (unchanged)
+        // "title" value again, on every nesting level: ~26 seconds for these 1264 bytes
+        $slowTag = static function ($lt, $gt) {
+            return $lt . 'b %25' . \str_repeat('u0025', 78) . 'u0041' . $gt;
+        };
+        $innermost = $slowTag('%25u003C', '%25u003E');
+        $inner = "%u003Cb title='" . $innermost . "'%u003E" . $slowTag('%u003C', '%u003E');
+        $str = '<b title="' . $inner . '">' . $slowTag('<', '>');
+
+        $antiXss = new AntiXSS();
+        $start = \microtime(true);
+        $result = $antiXss->xss_clean($str);
+        static::assertLessThan(5.0, \microtime(true) - $start);
+        // INFO: the string needs more passes than "MAX_MAIN_LOOP_PASSES", so only plain text is kept (fail closed)
+        static::assertSame(\strlen($result), \strcspn($result, '<>"\'&=:'));
+        static::assertTrue($antiXss->isXssFound());
+
+        // the clones use the cache of the "xss_clean()"-call, too: at most one result per nesting level and pass
+        // (the values change while the main loop still decodes them)
+        $cacheCount = \count($this->invokeProperty($antiXss, '_cache_nested_clean'));
+        static::assertGreaterThan(0, $cacheCount);
+        static::assertLessThanOrEqual(2 * 11, $cacheCount);
+    }
+
+    public function testNestedCleanResultsDependOnTheSettingsAndTheNestingDepth()
+    {
+        // INFO: "%u003Cfoo%u003E" is only decoded (and checked) in the nested call for the attribute value
+        $antiXss = new AntiXSS();
+        foreach (['<b title="%u003Cfoo%u003E">x</b>', '<a href="%u003Cfoo%u003E">x</a>'] as $str) {
+            static::assertSame($str, $antiXss->xss_clean($str));
+            static::assertFalse($antiXss->isXssFound());
+        }
+
+        // the settings can be changed between two calls
+        $antiXss->addEvilHtmlTags(['foo']);
+        static::assertSame('<b title="&lt;foo&gt;">x</b>', $antiXss->xss_clean('<b title="%u003Cfoo%u003E">x</b>'));
+        static::assertTrue($antiXss->isXssFound());
+        static::assertSame('<a href="">x</a>', $antiXss->xss_clean('<a href="%u003Cfoo%u003E">x</a>'));
+        static::assertTrue($antiXss->isXssFound());
+
+        // the same value is kept as "title", but it is nested too deeply (fail closed) as "title" inside of "alt"
+        $value = '%u003Ca href=%u0022x y%u0022%u003E';
+        $nested = "%u003Cb title='" . \str_replace('%u', '%25u', $value) . "'%u003E";
+        $antiXss = new AntiXSS();
+        static::assertSame(
+            '<b title="' . $value . '" alt="&lt;b title=\'&lt;a "">\'>">',
+            $antiXss->xss_clean('<b title="' . $value . '" alt="' . $nested . '">')
+        );
+        static::assertTrue($antiXss->isXssFound());
+    }
+
+    public function testNestedCleanCacheIsLimited()
+    {
+        $antiXss = new AntiXSS();
+        $max = (new \ReflectionClassConstant(AntiXSS::class, 'MAX_NESTED_CLEAN_CACHE_SIZE'))->getValue();
+
+        for ($i = 0; $i < $max + 10; ++$i) {
+            $this->invokeMethod($antiXss, '_nested_clean', [(string) $i]);
+        }
+        static::assertCount($max, $this->invokeProperty($antiXss, '_cache_nested_clean'));
+
+        // a value that does not fit into the cache anymore is cleaned like before
+        static::assertFalse($this->invokeMethod($antiXss, '_nested_clean', ['foo']));
+        static::assertSame('eval&#40;1&#41;', $this->invokeMethod($antiXss, '_nested_clean', ['eval(1)']));
+        static::assertCount($max, $this->invokeProperty($antiXss, '_cache_nested_clean'));
+    }
+
     /**
      * Under an artificially tiny "pcre.backtrack_limit", "preg_replace()" /
      * "preg_replace_callback()" can return null instead of a sanitized result

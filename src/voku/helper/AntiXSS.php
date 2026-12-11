@@ -56,6 +56,14 @@ final class AntiXSS
     private const MAX_NESTED_CLEAN_DEPTH = 2;
 
     /**
+     * Max. number of cached results of nested "xss_clean()"-calls (per "xss_clean()"-call).
+     *
+     * INFO: a result needs ~100 bytes, so the cache is limited to a few MB; the values that do not fit into it
+     *       anymore are cleaned on every pass again (like without the cache)
+     */
+    private const MAX_NESTED_CLEAN_CACHE_SIZE = 50000;
+
+    /**
      * Placeholders for "&lt;" and "&gt;", while the rest of a tag is decoded.
      *
      * INFO: They must not be longer than "&lt;" / "&gt;": the decoding works on several copies of the string, so
@@ -629,6 +637,14 @@ final class AntiXSS
     private $_main_loop_passes = 0;
 
     /**
+     * Results of the nested "xss_clean()"-calls of the current "xss_clean()"-call (hash of the value => clean
+     * value or "false", if no XSS was found); an object, so that it is shared with the clones.
+     *
+     * @var \ArrayObject<string, string|false>|null
+     */
+    private $_cache_nested_clean;
+
+    /**
      * @var string
      */
     private $_cache_evil_attributes_regex_string = '';
@@ -836,11 +852,9 @@ final class AntiXSS
                 $needProtection = false;
                 foreach ($matchesTmp as $matches) {
                     if ($matches['attr'] !== '') {
-                        $tmpAntiXss = $this->_clone_for_nested_clean();
+                        $urlPartClean = $this->_nested_clean((string) $matches['attr']);
 
-                        $urlPartClean = $tmpAntiXss->xss_clean((string) $matches['attr']);
-
-                        if ($tmpAntiXss->isXssFound() === true) {
+                        if ($urlPartClean !== false) {
                             $this->_xss_found = true;
 
                             $urlPartClean = \str_replace(['&lt;', '&gt;'], [self::PLACEHOLDER_LT, self::PLACEHOLDER_GT], $urlPartClean);
@@ -874,6 +888,46 @@ final class AntiXSS
         ++$tmpAntiXss->_nested_clean_depth;
 
         return $tmpAntiXss;
+    }
+
+    /**
+     * Nested "xss_clean()"-call via a clone (e.g. for an attribute value), only once per value and nesting depth.
+     *
+     * <p>
+     * <br />
+     * INFO: A value without XSS is not changed, so without the cache every pass of "xss_clean()" / "_do()" cleaned
+     *       the same value again, and every pass of that nested call the values in there: the (input-chosen) pass
+     *       counts of all nesting levels were multiplied. The key is a hash and a value without XSS is not stored,
+     *       so that the cache does not keep a copy of every value (see also "MAX_NESTED_CLEAN_CACHE_SIZE").
+     * </p>
+     *
+     * @param string $str
+     *
+     * @return false|string <p>The clean value or "false", if no XSS was found.</p>
+     */
+    private function _nested_clean($str)
+    {
+        if ($this->_cache_nested_clean === null) {
+            $this->_cache_nested_clean = new \ArrayObject();
+        }
+
+        // the result also depends on the depth (see "MAX_NESTED_CLEAN_DEPTH")
+        $cacheKey = $this->_nested_clean_depth . \hash('sha256', $str, true);
+        if (isset($this->_cache_nested_clean[$cacheKey])) {
+            return $this->_cache_nested_clean[$cacheKey];
+        }
+
+        $tmpAntiXss = $this->_clone_for_nested_clean();
+        $strClean = (string) $tmpAntiXss->xss_clean($str);
+        if ($tmpAntiXss->isXssFound() !== true) {
+            $strClean = false;
+        }
+
+        if (\count($this->_cache_nested_clean) < self::MAX_NESTED_CLEAN_CACHE_SIZE) {
+            $this->_cache_nested_clean[$cacheKey] = $strClean;
+        }
+
+        return $strClean;
     }
 
     /**
@@ -2250,9 +2304,7 @@ final class AntiXSS
                         // too deeply nested for another clean: fail closed
                         $nestedXssFound = true;
                     } else {
-                        $tmpAntiXss = $this->_clone_for_nested_clean();
-                        $tmpAntiXss->xss_clean((string) $matchInner[0]);
-                        $nestedXssFound = $tmpAntiXss->isXssFound() === true;
+                        $nestedXssFound = $this->_nested_clean((string) $matchInner[0]) !== false;
                     }
 
                     if ($nestedXssFound) {
@@ -4225,6 +4277,11 @@ final class AntiXSS
         }
 
         $old_str_backup = $str;
+
+        // the results of the nested calls are only valid for this call (the settings can be changed afterwards)
+        if ($this->_nested_clean_depth === 0) {
+            $this->_cache_nested_clean = null;
+        }
 
         // process
         $this->_script_tag_removal_passes = 0;
