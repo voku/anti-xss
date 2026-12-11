@@ -2753,8 +2753,9 @@ final class AntiXSS
      */
     private function _failClosedVendorCall(callable $call, $str)
     {
-        // reset "preg_last_error()"
-        \preg_match('/^/', '');
+        // reset "preg_last_error()" (only a successful PCRE call does that, its result is not needed)
+        $resetLastError = \preg_match('/^/', '');
+        unset($resetLastError);
 
         $result = (string) $call($str);
 
@@ -4777,6 +4778,7 @@ final class AntiXSS
         if (
             $this->_nested_clean_depth === 0
             &&
+            /* @phpstan-ignore-next-line | the input is not checked against the phpdoc type (e.g. an int) */
             \is_string($str)
             &&
             \strpos($str, '<') !== false
