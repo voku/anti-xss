@@ -735,7 +735,7 @@ final class XssTest extends \PHPUnit\Framework\TestCase
             '&lt;meta name="viewport" content="width=device-width, initial-scale=1.0, minimal-ui"&gt;'                            => '&lt;meta name="viewport" content="width=device-width, initial-scale=1.0, minimal-ui"&gt;',
             '<link href="//fonts.googleapis.com/css?family=Open+Sans" rel="stylesheet" type="text/css"/>'                         => '&lt;link href="//fonts.googleapis.com/css?family=Open+Sans" rel="stylesheet" type="text/css"/&gt;',
             '<script src="//ajax.googleapis.com/ajax/libs/jquery/2.1.3/jquery.min.js"></script>'                                  => '[removed][removed]',
-            '<!--[if lt IE 9]><script src="http://moelleken.org/vendor/bower/nwmatcher/src/nwmatcher.js"></script><![endif]-->'   => '&lt;!--[if lt IE 9]>[removed][removed]<![endif]--&gt;',
+            '<!--[if lt IE 9]><script src="http://moelleken.org/vendor/bower/nwmatcher/src/nwmatcher.js"></script><![endif]-->'   => '&lt;!--[if lt IE 9]>[removed][removed]&lt;![endif]--&gt;',
             "Hello, i try to <script>alert('Hack');</script> your site"                                                           => 'Hello, i try to [removed] your site',
             'Simple clean string'                                                                                                 => 'Simple clean string',
             "Hello, i try to <script>alert('Hack')</script> your site"                                                            => 'Hello, i try to [removed] your site',
@@ -2657,7 +2657,7 @@ nodeValue+outerHTML>/*click me', $str);
             ],
             [
                 '<!--[if true]><script>alert(0)</script><![endif]-->',
-                '&lt;!--[if true]><![endif]--&gt;',
+                '&lt;!--[if true]>&lt;![endif]--&gt;',
                 'script',
                 'HTML tag stripping evasion -- script within a comment.',
             ],
@@ -3610,6 +3610,41 @@ nodeValue+outerHTML>/*click me', $str);
         $antiXss = new AntiXSS();
         static::assertSame('<b>x</b>', $antiXss->xss_clean('<b>x</b>windowwindowwindow.location.location.location'));
         static::assertTrue($antiXss->isXssFound());
+    }
+
+    /**
+     * "<![" opens a bogus comment in the browser, which ends at the next ">": if there is none in the string, it
+     * is the next ">" of the page around the output, so the next tag of the page is swallowed.
+     */
+    public function testOpenBogusCommentIsEncoded()
+    {
+        $testArray = [
+            'spam <!['              => 'spam &lt;![',
+            'spam <![x'             => 'spam &lt;![x',
+            "spam <![\n"            => "spam &lt;![\n",
+            '<b>spam</b> <![if IE]' => '<b>spam</b> &lt;![if IE]',
+            '<![endif]> spam <!['   => '<![endif]> spam &lt;![',
+            '<![ <![ <!['           => '&lt;![ &lt;![ &lt;![',
+        ];
+        foreach ($testArray as $before => $after) {
+            $antiXss = new AntiXSS();
+            static::assertSame($after, $antiXss->xss_clean($before), 'testing: ' . \json_encode($before));
+            static::assertTrue($antiXss->isXssFound(), 'testing: ' . \json_encode($before));
+        }
+
+        // a closed one is kept (for the browser it is a comment up to the first ">")
+        foreach (['foo <![endif]> bar', '<![if !mso]><b>foo</b><![endif]>', '<![ <![ <![ >', '<![x <1> <b>foo</b>'] as $html) {
+            $antiXss = new AntiXSS();
+            static::assertSame($html, $antiXss->xss_clean($html));
+            static::assertFalse($antiXss->isXssFound(), $html);
+        }
+
+        // no regex scan from every "<![" to the ">" at the end of the string (quadratic runtime)
+        $html = \str_repeat('<![', 100000) . '>';
+        $antiXss = new AntiXSS();
+        $start = \microtime(true);
+        static::assertSame($html, $antiXss->xss_clean($html));
+        static::assertLessThan(5.0, \microtime(true) - $start);
     }
 
     /**

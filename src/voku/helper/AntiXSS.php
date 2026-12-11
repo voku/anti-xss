@@ -3378,7 +3378,13 @@ final class AntiXSS
             }
 
             $str = $this->_failClosedOnNull(\preg_replace_callback(
-                '#<(?!!--|!\[)((?<start>/*\s*)((?<tagName>[\p{L}:]+)(?=[^\p{L}]|$|)|.+)[^\s"\'\p{L}>/=]*[^>]*)(?<closeTag>>)?#iusS', // tags without comments
+                // INFO: "<![" (e.g. "<![endif]>") is only skipped together with its ">": without one the browser
+                //       reads it as a bogus comment, that ends at the next ">" of the page behind this string, so
+                //       it is encoded like every other tag that is still open at the end of the string
+                //
+                // INFO: "(*SKIP)" continues behind that ">", a lookahead would scan from every "<![" to the
+                //       next ">" again (quadratic for e.g. "<![<![<![ ... >")
+                '#<!\[[^>]*+>(*SKIP)(*FAIL)|<(?!!--)((?<start>/*\s*)((?<tagName>[\p{L}:]+)(?=[^\p{L}]|$|)|.+)[^\s"\'\p{L}>/=]*[^>]*)(?<closeTag>>)?#iusS', // tags without comments
                 function ($matches) {
                     if (
                         $this->_do_not_close_html_tags !== []
