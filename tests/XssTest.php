@@ -3455,4 +3455,39 @@ nodeValue+outerHTML>/*click me', $str);
 
         return $property->getValue($object);
     }
+
+    public function testEncodedLtAndGtInTagNeedLittleMemory()
+    {
+        // "&lt;" and "&gt;" in a tag are kept while the rest of the tag is decoded
+        $testArray = [
+            '<p title=&lt;b&gt; onclick=alert(1)>x</p>' => '<p title=&lt;b&gt; >x</p>',
+            '<img src="x.png" alt="1 &lt; 2 alert(1)">' => '<img src="x.png" alt="1 &lt; 2 alert&#40;1&#41;">',
+        ];
+        foreach ($testArray as $before => $after) {
+            $antiXss = new AntiXSS();
+            static::assertSame($after, $antiXss->xss_clean($before), 'testing: ' . $before);
+            static::assertTrue($antiXss->isXssFound(), 'testing: ' . $before);
+        }
+
+        // A "<" in a tag is encoded to "&lt;" by the first pass, and in the next pass each "&lt;" was replaced by
+        // an 18-byte placeholder ("voku::anti-xss::lt") before the decoding, which works on several copies of the
+        // string: ~66x the memory of the input (2 MB exceeded a "memory_limit" of 128M), now ~21x
+        //
+        // INFO: without "memory_reset_peak_usage()" (PHP < 8.2), the peak can be from an earlier test, so it's only
+        //       measured with PHP >= 8.2
+        $input = '<p ' . \str_repeat('<', 500000) . '>';
+        $measurePeak = \function_exists('memory_reset_peak_usage');
+        if ($measurePeak) {
+            \memory_reset_peak_usage();
+        }
+        $memoryBefore = \memory_get_usage();
+        $output = $antiXss->xss_clean($input);
+        $peak = \memory_get_peak_usage() - $memoryBefore;
+
+        static::assertSame('<p ' . \str_repeat('&lt;', 500000) . '>', $output);
+        static::assertTrue($antiXss->isXssFound());
+        if ($measurePeak) {
+            static::assertLessThan(30 * \strlen($input), $peak);
+        }
+    }
 }

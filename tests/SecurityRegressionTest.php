@@ -452,7 +452,7 @@ final class SecurityRegressionTest extends \PHPUnit\Framework\TestCase
     public static function memoryBudgetProvider(): array
     {
         // [input (1.5 MB), memory_limit]: 4.1.47 needed 223 MB / 57 MB for the first two inputs,
-        // now all inputs need <= 34 MB
+        // now all inputs need <= 35 MB
         return [
             // event names: "preg_match_all()" + arrays needed ~150x the input
             'event names'          => ['str_repeat(" onclick", 190000) . ">"', '64M'],
@@ -462,6 +462,8 @@ final class SecurityRegressionTest extends \PHPUnit\Framework\TestCase
             'quotes'               => ['str_repeat("<a\"\'", 375000) . ">"', '64M'],
             // nested url-encoded control chars: stack for the removal
             'url-encoded controls' => ['str_repeat("%0", 375000) . str_repeat("0", 375000)', '32M'],
+            // "<" in a tag: every "&lt;" was replaced by an 18-byte placeholder before the decoding, ~66x the input
+            'encoded "<" in a tag' => ['"<p " . str_repeat("<", 1500000) . ">"', '64M'],
         ];
     }
 

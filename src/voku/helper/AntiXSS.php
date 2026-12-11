@@ -55,6 +55,21 @@ final class AntiXSS
      */
     private const MAX_NESTED_CLEAN_DEPTH = 2;
 
+    /**
+     * Placeholders for "&lt;" and "&gt;", while the rest of a tag is decoded.
+     *
+     * INFO: They must not be longer than "&lt;" / "&gt;": the decoding works on several copies of the string, so
+     *       with the old 18-byte placeholders ("voku::anti-xss::lt") a tag with many "<" needed ~66x its size
+     *       (2 MB exceeded a "memory_limit" of 128M). These are Unicode non-characters, which are removed from
+     *       the input (see "_remove_invisible_characters()") and which the decoding does not change.
+     */
+    private const PLACEHOLDER_LT = "\u{FDD0}";
+
+    private const PLACEHOLDER_GT = "\u{FDD1}";
+
+    /**
+     * @deprecated will be removed in future versions
+     */
     const VOKU_ANTI_XSS_GT = 'voku::anti-xss::gt';
 
     /**
@@ -64,6 +79,9 @@ final class AntiXSS
      */
     const PRINTABLE_ASCII_CHARS = '!"#$%&\'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~';
 
+    /**
+     * @deprecated will be removed in future versions
+     */
     const VOKU_ANTI_XSS_LT = 'voku::anti-xss::lt';
 
     /**
@@ -825,9 +843,9 @@ final class AntiXSS
                         if ($tmpAntiXss->isXssFound() === true) {
                             $this->_xss_found = true;
 
-                            $urlPartClean = \str_replace(['&lt;', '&gt;'], [self::VOKU_ANTI_XSS_LT, self::VOKU_ANTI_XSS_GT], $urlPartClean);
+                            $urlPartClean = \str_replace(['&lt;', '&gt;'], [self::PLACEHOLDER_LT, self::PLACEHOLDER_GT], $urlPartClean);
                             $urlPartClean = $this->_rawurldecode($urlPartClean);
-                            $urlPartClean = \str_replace([self::VOKU_ANTI_XSS_LT, self::VOKU_ANTI_XSS_GT], ['&lt;', '&gt;'], $urlPartClean);
+                            $urlPartClean = \str_replace([self::PLACEHOLDER_LT, self::PLACEHOLDER_GT], ['&lt;', '&gt;'], $urlPartClean);
 
                             $str = \str_ireplace($matches['attr'], $urlPartClean, $str);
                         }
@@ -837,9 +855,9 @@ final class AntiXSS
         }
 
         if ($needProtection) {
-            $str = \str_replace(['&lt;', '&gt;'], [self::VOKU_ANTI_XSS_LT, self::VOKU_ANTI_XSS_GT], $str);
+            $str = \str_replace(['&lt;', '&gt;'], [self::PLACEHOLDER_LT, self::PLACEHOLDER_GT], $str);
             $str = $this->_entity_decode($this->_rawurldecode($str));
-            $str = \str_replace([self::VOKU_ANTI_XSS_LT, self::VOKU_ANTI_XSS_GT], ['&lt;', '&gt;'], $str);
+            $str = \str_replace([self::PLACEHOLDER_LT, self::PLACEHOLDER_GT], ['&lt;', '&gt;'], $str);
         }
 
         return $str;
