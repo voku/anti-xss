@@ -4856,6 +4856,10 @@ nodeValue+outerHTML>/*click me', $str);
         $antiXss->removeNeverAllowedRegex([$dataRule]);
         static::assertSame($str, $antiXss->xss_clean($str));
         static::assertFalse($antiXss->isXssFound());
+
+        // a rule that is added again with the same regex and another replacement is used as it is
+        $antiXss->addNeverAllowedRegex([$srcRule => '[$1]']);
+        static::assertSame('see ["] and data:text/plain;base64,SGk=', $antiXss->xss_clean($str));
     }
 
     public function testTheCacheOfTheNestedCallsIsReleasedAfterTheCall()
@@ -4870,30 +4874,34 @@ nodeValue+outerHTML>/*click me', $str);
 
     public function testTheCacheOfTheNestedCallsIsLimitedInBytes()
     {
-        $str = '<a href="#" title="<img src=x onerror=alert(1)>">x</a>';
+        $xss = '<img src=x onerror=alert(1)>';
         $antiXss = new AntiXSS();
-        $expected = $this->invokeMethod($antiXss, '_do', [$str]);
+        $xssClean = $this->invokeMethod($antiXss, '_nested_clean', [$xss]);
+        static::assertTrue(\is_string($xssClean) && $xssClean !== '');
 
-        // a cache that is (almost) full: the results are not stored anymore, but they are the same
-        $antiXss = new AntiXSS();
-        $cache = new \ArrayObject();
-        $cacheBytes = new \ArrayObject(['bytes' => 8388608 - 99]);
-        foreach (['_cache_nested_clean' => $cache, '_cache_nested_clean_bytes' => $cacheBytes] as $name => $value) {
-            $property = new \ReflectionProperty(AntiXSS::class, $name);
-            if (\PHP_VERSION_ID < 80100) {
-                $property->setAccessible(true);
+        // an entry needs 100 bytes + the bytes of the clean value ("false" for a value without XSS)
+        foreach (
+            [
+                ['harmless', 100, false, 1],
+                [$xss, 100, $xssClean, 0],
+                [$xss, 100 + \strlen($xssClean), $xssClean, 1],
+            ] as [$value, $bytesLeft, $expected, $expectedCount]
+        ) {
+            $antiXss = new AntiXSS();
+            $cache = new \ArrayObject();
+            $cacheBytes = new \ArrayObject(['bytes' => 8388608 - $bytesLeft]);
+            foreach (['_cache_nested_clean' => $cache, '_cache_nested_clean_bytes' => $cacheBytes] as $name => $object) {
+                $property = new \ReflectionProperty(AntiXSS::class, $name);
+                if (\PHP_VERSION_ID < 80100) {
+                    $property->setAccessible(true);
+                }
+                $property->setValue($antiXss, $object);
             }
-            $property->setValue($antiXss, $value);
-        }
-        static::assertSame($expected, $this->invokeMethod($antiXss, '_do', [$str]));
-        static::assertCount(0, $cache);
-        static::assertSame(8388608 - 99, $cacheBytes['bytes']);
 
-        // with space for the results
-        $antiXss = new AntiXSS();
-        static::assertSame($expected, $this->invokeMethod($antiXss, '_do', [$str]));
-        static::assertGreaterThan(0, \count($this->invokeProperty($antiXss, '_cache_nested_clean')));
-        static::assertGreaterThan(0, $this->invokeProperty($antiXss, '_cache_nested_clean_bytes')['bytes']);
+            static::assertSame($expected, $this->invokeMethod($antiXss, '_nested_clean', [$value]));
+            static::assertCount($expectedCount, $cache);
+            static::assertSame($expectedCount === 1 ? 8388608 : 8388608 - $bytesLeft, $cacheBytes['bytes']);
+        }
     }
 
     public function testTagsThatAreChangedAfterTheirJavascriptCheckAreNotKeptInTheCache()

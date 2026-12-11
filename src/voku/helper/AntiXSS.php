@@ -2319,9 +2319,14 @@ final class AntiXSS
         $regexReplacements = [];
 
         $regexStandalone = [];
+        // INFO: only the built-in rules (with the replacement of this instance) use the faster regexes, a rule
+        //       that was added with the same regex and another replacement (e.g. with "$1") is used as it is
         $neverAllowedRegex = [];
         foreach ($this->_never_allowed_regex as $regex => $replacement) {
-            foreach (self::NEVER_ALLOWED_REGEX_IMPLEMENTATIONS[$regex] ?? [$regex] as $regexImplementation) {
+            $regexImplementations = $replacement === $this->_replacement
+                ? (self::NEVER_ALLOWED_REGEX_IMPLEMENTATIONS[$regex] ?? [$regex])
+                : [$regex];
+            foreach ($regexImplementations as $regexImplementation) {
                 $neverAllowedRegex[] = [$regexImplementation, $replacement];
             }
         }
@@ -4858,10 +4863,14 @@ final class AntiXSS
 
             return $str;
         } finally {
-            // the cache is not needed anymore (and must not keep e.g. the values of a big document after the call)
+            // the caches are not needed anymore (and must not keep e.g. the values of a big document after the call,
+            // also if a loop guard threw an exception)
+            //
+            // INFO: the clones of the nested calls are dropped after their call, so only this instance matters
             if ($this->_nested_clean_depth === 0) {
                 $this->_cache_nested_clean = null;
                 $this->_cache_nested_clean_bytes = null;
+                $this->_cache_js_removal_unchanged_tags = null;
             }
         }
     }
