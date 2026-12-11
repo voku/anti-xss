@@ -609,9 +609,9 @@ final class AntiXSS
     private $_cache_never_allowed_on_events_afterwards_chunks;
 
     /**
-     * @var array<string, string>
+     * @var string
      */
-    private $_cache_never_allowed_on_events_afterwards_regex = [];
+    private $_cache_never_allowed_on_events_afterwards_regex = '';
 
     /**
      * @var array<string, string>
@@ -1317,6 +1317,7 @@ final class AntiXSS
 
         // init
         $array = [];
+        $regexNames = [];
 
         foreach ($this->_never_allowed_on_events_afterwards as $event) {
             $array[$event[0] . $event[1] . $event[2]][] = $event;
@@ -1331,11 +1332,24 @@ final class AntiXSS
                 }
             );
 
-            // INFO: only the "before"-part and the event name are matched here, the "after"-part is checked
-            //       in "_remove_never_allowed_on_events_afterwards()" without regex-backtracking
-            $this->_cache_never_allowed_on_events_afterwards_regex[$eventNameBeginning] =
-                '(?<before>[^\p{L}@.!?>-]|^)(?<name>' . \implode('|', $events) . ')';
+            // INFO: the lookahead is only a quick check (for ASCII names), so that not all names of all chunks
+            //       are tried at every position
+            $regexNames[] = (\preg_match('/^[a-z]{3}$/i', (string) $eventNameBeginning) === 1 ? '(?=' . $eventNameBeginning . ')' : '')
+                            . '(?:' . \implode('|', $events) . ')';
         }
+
+        // INFO: only the "before"-part and the event name are matched here, the "after"-part is checked
+        //       in "_remove_never_allowed_on_events_afterwards()" without regex-backtracking
+        //
+        // INFO: one regex for the names of all chunks, because a name is often only removed after the removal
+        //       of a following name from another chunk (e.g. "onclick onerror="), and per chunk that would be
+        //       only one name per (expensive) pass of the main loop in "_do()"
+        //
+        // INFO: "\G" (= the end of the previous match) also matches a name directly behind the last letter of
+        //       another name (e.g. the second one in "onclickonclick>"), which has no letter in front of it
+        //       anymore, if the name in front of it is removed
+        $this->_cache_never_allowed_on_events_afterwards_regex =
+            '(?<before>[^\p{L}@.!?>-]|^|\G(?<=\p{L}))(?<name>' . \implode('|', $regexNames) . ')';
 
         $this->_cache_never_allowed_on_events_afterwards_chunks = $array;
 
@@ -1404,6 +1418,13 @@ final class AntiXSS
         // one byte per name: "1" -> remove it
         $remove = \str_repeat('0', $count);
 
+        // is a name still matched, if the name directly in front of it was replaced (see the "before"-part)?
+        $replacementAllowsNameBehind = (
+            $this->_replacement === ''
+            ||
+            \preg_match('#[^\p{L}@.!?>-]$#u', $this->_replacement) !== 0
+        );
+
         $gapEnd = $length;
         for ($i = $count - 1; $i >= 0; --$i) {
             /** @var int[] $name */
@@ -1416,7 +1437,15 @@ final class AntiXSS
 
             $tailAfterName = $this->_events_tail_summary_compose($gap, $tail);
 
-            $isEvent = (
+            // INFO: a name directly behind another name (e.g. "onclickonclick>") is only matched after the
+            //       removal of the name in front of it, and that one is only removed because of a later ">"
+            //       (the text after it starts with a letter), so that both of them are removed here and not
+            //       only one name per call
+            $isBehindName = $name['start'] > 0 && $marked[$name['start'] - 1] === "\x02";
+
+            $isEvent = $isBehindName ? (
+                $replacementAllowsNameBehind && $lastGt !== false && $lastGt > $nameEnd
+            ) : (
                 // "onclick ... >"
                 ($lastGt !== false && $lastGt > $nameEnd)
                 ||
@@ -1619,6 +1648,7 @@ final class AntiXSS
                         continue;
                     }
 
+                    // INFO: the names of all chunks are removed at once, the chunks are only the quick check
                     $iterations = 0;
                     do {
                         $this->_guardAgainstNonConvergingLoop($iterations, __METHOD__);
@@ -1626,11 +1656,11 @@ final class AntiXSS
 
                         $str = $this->_remove_never_allowed_on_events_afterwards(
                             $str,
-                            $this->_cache_never_allowed_on_events_afterwards_regex[$eventNameBeginning]
+                            $this->_cache_never_allowed_on_events_afterwards_regex
                         );
                     } while ($strBefore !== $str);
 
-                    break;
+                    break 2;
                 }
             }
         }
@@ -1930,7 +1960,7 @@ final class AntiXSS
     {
         // reset
         $this->_cache_never_allowed_on_events_afterwards_chunks = null;
-        $this->_cache_never_allowed_on_events_afterwards_regex = [];
+        $this->_cache_never_allowed_on_events_afterwards_regex = '';
     }
 
     /**

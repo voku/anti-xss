@@ -3077,6 +3077,58 @@ nodeValue+outerHTML>/*click me', $str);
         }
     }
 
+    public function testEventNamesAreRemovedInOnePass()
+    {
+        // only one name of a run of adjacent event names, or of a chain of names from different chunks, was
+        // removed per iteration / pass, and all of the other names were analysed again every time (98 KB took
+        // ~60 seconds, 100 names did throw a "non-converging sanitization loop"-exception)
+        $keptNames = \str_repeat('|oncut', 8000) . 'z';
+
+        foreach (
+            [
+                \str_repeat('oncut', 2000) . '>' . $keptNames                               => '>' . $keptNames,
+                \str_repeat('oncutonCopyONEND', 700) . '>' . $keptNames                     => '>' . $keptNames,
+                \str_repeat(\str_repeat('oncut', 96) . 'onend', 20) . '>' . $keptNames      => '>' . $keptNames,
+                $keptNames . \str_repeat(' oncut onend', 1000) . '='                        => $keptNames . \str_repeat('  ', 1000) . '=',
+                $keptNames . \str_repeat(' oncut onend', 1000)                              => $keptNames . \str_repeat('  ', 1000),
+            ] as $input => $expected
+        ) {
+            $antiXss = new AntiXSS();
+            $start = \microtime(true);
+            static::assertSame($expected, $antiXss->xss_clean($input));
+            static::assertLessThan(5.0, \microtime(true) - $start);
+            static::assertTrue($antiXss->isXssFound());
+        }
+
+        // a name directly behind another name is only removed together with the name in front of it
+        foreach (
+            [
+                'a oncutoncut b',
+                'a oncutonend= b',
+                'a oncutoncut(1) b',
+                'a xoncutoncut> b',
+                '> oncutonend',
+            ] as $input
+        ) {
+            $antiXss = new AntiXSS();
+            static::assertSame($input, $antiXss->xss_clean($input), 'testing: ' . $input);
+            static::assertFalse($antiXss->isXssFound(), 'testing: ' . $input);
+        }
+
+        // ... and only if it is still matched behind the replacement (no letter in front of it)
+        foreach (
+            [
+                '[removed]' => 'a [removed][removed][removed]> b',
+                'X'         => 'a Xonendoncut> b',
+            ] as $replacement => $expected
+        ) {
+            $antiXss = new AntiXSS();
+            $antiXss->setReplacement($replacement);
+            static::assertSame($expected, $antiXss->xss_clean('a oncutonendoncut> b'));
+            static::assertTrue($antiXss->isXssFound());
+        }
+    }
+
     /**
      * Call protected/private method of a class.
      *
