@@ -2056,6 +2056,14 @@ final class AntiXSS
                 continue;
             }
 
+            // INFO: without a "-->" behind the first "<!--" there is none behind the later ones either, so
+            //       "(*COMMIT)" ends the search there, instead of scanning from every "<!--" to the end of the
+            //       string (quadratic without the PCRE JIT). The key stays as it is, because it is the name of
+            //       the rule for "removeNeverAllowedRegex()".
+            if ($regex === '<!--(.*)-->') {
+                $regex = '<!--(*COMMIT)(.*)-->';
+            }
+
             $regexReplacements[$regex] = $replacement;
         }
 

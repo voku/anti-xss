@@ -586,6 +586,55 @@ final class XssTest extends \PHPUnit\Framework\TestCase
         }
     }
 
+    /**
+     * Without a "-->", the comment regex scanned from every "<!--" to the end of the string (quadratic).
+     *
+     * INFO: the PCRE JIT hides the runtime and a pattern is compiled only once per process, so this needs a fresh
+     *       process
+     *
+     * @runInSeparateProcess
+     *
+     * @preserveGlobalState disabled
+     *
+     * @return void
+     */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testUnclosedHtmlCommentsWithoutPcreJit()
+    {
+        $originalJit = \ini_get('pcre.jit');
+        \ini_set('pcre.jit', '0');
+
+        // INFO: the output is the same as before
+        $testArray = [
+            '<!-- a --><!-- b'                   => '&lt;!-- a --&gt;&lt;!-- b',
+            '<!-- a --> x <!-- b --> <!-- c > d' => '&lt;!-- a --&gt; x &lt;!-- b --&gt; &lt;!-- c > d',
+            '<!-- a <!-- b --> c --> <!--'       => '&lt;!-- a &lt;!-- b --&gt; c --> &lt;!--',
+            "<!-- a\n--><!--\n"                  => "&lt;!-- a\n--&gt;&lt;!--\n",
+            '<!--><!--->'                        => '&lt;!-->&lt;!---&gt;',
+        ];
+
+        try {
+            $outputs = [];
+            foreach ($testArray as $before => $after) {
+                $outputs[$before] = (new AntiXSS())->xss_clean($before);
+            }
+
+            // 100 KB (took ~52 seconds before, 49 KB ~13 seconds)
+            $antiXss = new AntiXSS();
+            $start = \microtime(true);
+            $output = $antiXss->xss_clean(\str_repeat('<!--', 25000) . ' >');
+            $duration = \microtime(true) - $start;
+        } finally {
+            \ini_set('pcre.jit', (string) $originalJit);
+        }
+
+        static::assertSame($testArray, $outputs);
+        static::assertSame(\str_repeat('&lt;!--', 25000) . ' >', $output);
+        static::assertTrue($antiXss->isXssFound());
+        static::assertLessThan(5.0, $duration);
+    }
+
     public function testXssCleanStringWith3bytes()
     {
         // init
