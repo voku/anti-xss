@@ -3129,6 +3129,61 @@ nodeValue+outerHTML>/*click me', $str);
         }
     }
 
+    public function testNestedScriptTagsDoNotRepeatTheTagCallbacks()
+    {
+        // the "href" of every link needs a nested "xss_clean()"-call
+        $links = \str_repeat('<a href="">', 4000);
+
+        $antiXss = new AntiXSS();
+        $start = \microtime(true);
+        static::assertSame($links, $antiXss->xss_clean($links));
+        $durationLinks = \microtime(true) - $start;
+        static::assertFalse($antiXss->isXssFound());
+
+        foreach (
+            [
+                // nested script-tags ("¼" is read like "<"): removing the inner tag completes the tag around it
+                [\str_repeat('¼sc', 2 * 96) . '¼script @>' . \str_repeat('ript ript @>', 96), ''],
+                // the link callback completes a script-tag and its removal completes the next link
+                ['<a ¼jj script="1">' . \str_repeat('¼jj script="1">', 150), '&lt;a '],
+            ] as [$layers, $rest]
+        ) {
+            $antiXss = new AntiXSS();
+            $start = \microtime(true);
+            $output = $antiXss->xss_clean($links . $layers);
+            $duration = \microtime(true) - $start;
+
+            static::assertSame($links . $rest, $output);
+            static::assertTrue($antiXss->isXssFound());
+            // every layer was one more pass of all tag callbacks for the whole string: > 60x the time for the links
+            // alone before the fix, ~5x afterwards (the limit is relative, so that it also fits for a slow CI)
+            static::assertLessThan(1.0 + 20 * $durationLinks, $duration);
+        }
+
+        // the limit for nested script-tags is per string and not per pass of the main loop: here the second block
+        // of nested tags only shows up in the second pass (after "window.location" was removed)
+        $block = static function ($innermost) {
+            return \str_repeat('¼sc¼sc', 60) . $innermost . \str_repeat('ript ript @>', 60);
+        };
+        $antiXss = new AntiXSS();
+        static::assertSame('<b>hi</b>', $antiXss->xss_clean('<b>hi</b>' . $block('¼script @>')));
+
+        $exceptionMessage = '';
+        try {
+            $antiXss->xss_clean('<b>hi</b>' . $block('¼script @>') . $block('¼scrwindow.locationipt @>'));
+        } catch (\RuntimeException $e) {
+            $exceptionMessage = $e->getMessage();
+        }
+        static::assertNotFalse(\strpos($exceptionMessage, 'non-converging sanitization loop'));
+
+        // ... and it starts again for the next string (also for the values of an array)
+        static::assertSame(
+            ['<b>hi</b>', '<b>hi</b>'],
+            $antiXss->xss_clean(['<b>hi</b>' . $block('¼script @>'), '<b>hi</b>' . $block('¼script @>')])
+        );
+        static::assertTrue($antiXss->isXssFound());
+    }
+
     /**
      * Call protected/private method of a class.
      *

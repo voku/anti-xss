@@ -577,6 +577,23 @@ final class AntiXSS
     private $_nested_clean_depth = 0;
 
     /**
+     * Number of passes that removed script-tags in "_remove_disallowed_javascript()" for the current string of
+     * "xss_clean()", over all passes of the main loop in "_do()".
+     *
+     * @var int
+     */
+    private $_script_tag_removal_passes = 0;
+
+    /**
+     * Tags that "_js_removal_callback()" did not change, for the loop in "_remove_disallowed_javascript()":
+     * true === seen in the current pass of the loop, false === only in the pass before (null === the tags are
+     * not collected).
+     *
+     * @var array<string, bool>|null
+     */
+    private $_cache_js_removal_unchanged_tags;
+
+    /**
      * @var string
      */
     private $_cache_evil_attributes_regex_string = '';
@@ -2065,6 +2082,18 @@ final class AntiXSS
             return '';
         }
 
+        // INFO: the result only depends on the tag (and on the settings), so a tag that was already checked and
+        //       not changed in this or in the previous pass of the loop in "_remove_disallowed_javascript()" is not
+        //       checked again: otherwise every pass repeats the nested "xss_clean()"-calls below for all tags
+        //
+        // INFO: "$match[1]" never contains ">", so the key is unique
+        $cacheKey = $search . $match[1] . '>' . $match[0];
+        if (isset($this->_cache_js_removal_unchanged_tags[$cacheKey])) {
+            $this->_cache_js_removal_unchanged_tags[$cacheKey] = true;
+
+            return (string) $match[0];
+        }
+
         $replacer = $this->_filter_attributes($match[1]);
 
         // filter for "$search"-attributes
@@ -2158,7 +2187,13 @@ final class AntiXSS
         }
         
         
-        return \str_ireplace($match[1], $replacer, (string) $match[0]);
+        $result = \str_ireplace($match[1], $replacer, (string) $match[0]);
+
+        if ($this->_cache_js_removal_unchanged_tags !== null && $result === $match[0]) {
+            $this->_cache_js_removal_unchanged_tags[$cacheKey] = true;
+        }
+
+        return $result;
     }
 
     /**
@@ -2493,6 +2528,12 @@ final class AntiXSS
      */
     private function _remove_disallowed_javascript($str)
     {
+        // INFO: every pass of the loop runs the callbacks for all tags of the string, also if the pass before only
+        //       changed a single tag. So the tags that the callbacks did not change are kept for the next pass: only
+        //       for the next one, so that the memory usage stays linear, and not in the first pass, so that it costs
+        //       nothing for a string without something to remove
+        $this->_cache_js_removal_unchanged_tags = null;
+
         $iterations = 0;
         do {
             $this->_guardAgainstNonConvergingLoop($iterations, __METHOD__);
@@ -2583,26 +2624,54 @@ final class AntiXSS
                 $str = $strTmp ?? $this->_failClosedRemoveTag($str, 'source');
             }
 
-            if (\stripos($str, 'script') !== false) {
-                // INFO: US-ASCII: ¼ === <
-                $strTmp = \preg_replace(
-                    '#(?:%3C|¼|<)\s*(?:[\p{L}_][\p{L}\p{N}_.-]*+:)?script[^\p{L}@]+(?:[^>]*)(?:\s?/?(?:%3E|¾|>)|$)#iu',
-                    $this->_replacement,
-                    $str
-                );
-                $str = $strTmp ?? $this->_failClosedRemoveTag($str, 'script');
-            }
+            // INFO: repeat only the (cheap) removal of the script-tags until nothing changes, so that nested tags
+            //       like "<sc<script @>ript @>" do not need one (expensive) pass of this loop per layer
+            do {
+                $strBeforeScript = $str;
 
-            if (\stripos($str, 'script') !== false) {
-                // INFO: US-ASCII: ¼ === <
-                $strTmp = \preg_replace(
-                    '#(?:%3C|¼|<)[^\p{L}@]*/*[^\p{L}@]*(?:[\p{L}_][\p{L}\p{N}_.-]*+:)?(?:script[^\p{L}@]+).*(?:%3E|¾|>)?#iUus',
-                    $this->_replacement,
-                    $str
-                );
-                $str = $strTmp ?? $this->_failClosedRemoveTag($str, 'script');
+                if (\stripos($str, 'script') !== false) {
+                    // INFO: US-ASCII: ¼ === <
+                    $strTmp = \preg_replace(
+                        '#(?:%3C|¼|<)\s*(?:[\p{L}_][\p{L}\p{N}_.-]*+:)?script[^\p{L}@]+(?:[^>]*)(?:\s?/?(?:%3E|¾|>)|$)#iu',
+                        $this->_replacement,
+                        $str
+                    );
+                    $str = $strTmp ?? $this->_failClosedRemoveTag($str, 'script');
+                }
+
+                if (\stripos($str, 'script') !== false) {
+                    // INFO: US-ASCII: ¼ === <
+                    $strTmp = \preg_replace(
+                        '#(?:%3C|¼|<)[^\p{L}@]*/*[^\p{L}@]*(?:[\p{L}_][\p{L}\p{N}_.-]*+:)?(?:script[^\p{L}@]+).*(?:%3E|¾|>)?#iUus',
+                        $this->_replacement,
+                        $str
+                    );
+                    $str = $strTmp ?? $this->_failClosedRemoveTag($str, 'script');
+                }
+
+                // INFO: the limit is per string and not per call (this method is called in every pass of the main
+                //       loop in "_do()"), otherwise layers that only show up in a later pass get a new limit
+                if ($strBeforeScript !== $str) {
+                    $this->_guardAgainstNonConvergingLoop($this->_script_tag_removal_passes, __METHOD__);
+                }
+            } while ($strBeforeScript !== $str);
+
+            // keep only the unchanged tags of this pass (for the next one)
+            if ($this->_cache_js_removal_unchanged_tags === null) {
+                $this->_cache_js_removal_unchanged_tags = [];
+            } else {
+                foreach ($this->_cache_js_removal_unchanged_tags as $cacheKey => &$isFromThisPass) {
+                    if ($isFromThisPass) {
+                        $isFromThisPass = false;
+                    } else {
+                        unset($this->_cache_js_removal_unchanged_tags[$cacheKey]);
+                    }
+                }
+                unset($isFromThisPass);
             }
         } while ($original !== $str);
+
+        $this->_cache_js_removal_unchanged_tags = null;
 
         return (string) $str;
     }
@@ -3945,6 +4014,7 @@ final class AntiXSS
         $old_str_backup = $str;
 
         // process
+        $this->_script_tag_removal_passes = 0;
         $iterations = 0;
         do {
             $this->_guardAgainstNonConvergingLoop($iterations, __METHOD__);
