@@ -3283,6 +3283,44 @@ final class AntiXSS
     }
 
     /**
+     * Apply the attribute filters of "_do()" to the original (not normalized and not decoded) string.
+     *
+     * <p>
+     * <br />
+     * INFO: "_remove_event_handler_attributes()" and "_remove_evil_attributes()" only look for attribute names
+     *       inside of a tag, and where a tag or an attribute value ends is not the same in the decoded copy and in
+     *       the original: e.g. '<p a=&quot; ongesturestart=... b=&quot;>' is one quoted value in the copy and
+     *       '<p a=&#62; style=...>' ends at the decoded ">" there, but the browser sees both attributes.
+     * </p>
+     *
+     * @param string $str
+     *
+     * @return string
+     */
+    private function _remove_attributes_from_original($str)
+    {
+        if (\strpos($str, '<') === false) {
+            return $str;
+        }
+
+        $str = $this->_remove_event_handler_attributes($str);
+
+        // INFO: the regexes of "_remove_evil_attributes()" need valid UTF-8, so invalid bytes are replaced by U+FFFD
+        //       for them (like the browser does it, no byte is removed), but the original bytes are kept, if
+        //       nothing was found
+        $strValid = $str;
+        if (\preg_match('//u', $str) !== 1) {
+            $strValid = \htmlspecialchars_decode(
+                \htmlspecialchars($str, \ENT_NOQUOTES | \ENT_SUBSTITUTE | \ENT_HTML401, 'UTF-8', true),
+                \ENT_NOQUOTES | \ENT_HTML401
+            );
+        }
+        $strTmp = $this->_remove_evil_attributes($strValid);
+
+        return $strTmp === $strValid ? $str : $strTmp;
+    }
+
+    /**
      * Remove Evil HTML Attributes (like event handlers and style).
      *
      * It removes the evil attribute and either:
@@ -4629,7 +4667,26 @@ final class AntiXSS
 
         // keep the old value, if there wasn't any XSS attack
         if ($this->isXssFound() !== true) {
+            $str_checked = $str;
             $str = $old_str_backup;
+
+            // INFO: the filters ran on the normalized and decoded copy, in which e.g. "&quot;", "%3E" or a no-break
+            //       space became a quote, a ">" or a space, so that in the original (which the browser gets) a tag
+            //       or an attribute value can end somewhere else: the attribute filters depend on that, so they
+            //       must not find anything in the original, too
+            $str_original = (string) $old_str_backup;
+            if ($str_original !== $str_checked) {
+                $strTmp = $this->_remove_attributes_from_original($str_original);
+                if ($strTmp !== $str_original) {
+                    // removing the attributes formed new ones: fail closed (so that the recursion is limited)
+                    if ($this->_remove_attributes_from_original($strTmp) !== $strTmp) {
+                        $strTmp = $this->_failClosedNeutralize($strTmp);
+                    }
+
+                    $str = $this->xss_clean($strTmp);
+                    $this->_xss_found = true;
+                }
+            }
         }
 
         // INFO: the next two steps are not for a nested "xss_clean()"-call, its result (e.g. an attribute value) is
