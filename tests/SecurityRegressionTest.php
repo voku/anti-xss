@@ -370,6 +370,59 @@ final class SecurityRegressionTest extends \PHPUnit\Framework\TestCase
         }
     }
 
+    public function testUrlAttributesWithXssAreEmptied()
+    {
+        // what the filters kept of such a URL was still a URL, e.g. a link to another host or a relative path
+        foreach (
+            [
+                '<a href="javascript&colon;x=1//evil.example">x</a>'                   => '<a href="">x</a>',
+                '<a href="javascript:x=1//evil.example">x</a>'                         => '<a href="">x</a>',
+                '<a href="javascript&colon;window.x=1//<b>">x</a>'                     => '<a href="">x</a>',
+                '<a href="javascript:alert(1)">x</a>'                                  => '<a href="">x</a>',
+                "<a href='java&#x09;script:alert(1)'>x</a>"                             => "<a href=''>x</a>",
+                '<a xlink:href="javascript:alert(1)">x</a>'                            => '<a href="">x</a>',
+                '<img src="javascript:alert(1)">'                                      => '<img src="">',
+                '<a href="data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==">x</a>' => '<a href="">x</a>',
+                '<a href="http://example.com&quot;onclick=&quot;alert(1)">x</a>'       => '<a href="">x</a>',
+            ] as $input => $expected
+        ) {
+            [$output, $found] = self::clean($input);
+            static::assertTrue($found, 'testing: ' . $input);
+            static::assertSame($expected, $output, 'testing: ' . $input);
+        }
+
+        // ... with the replacement, like in "_js_removal_callback()"
+        [$output, $found] = self::clean(
+            '<a href="javascript&colon;x=1//evil.example">x</a>',
+            static function (AntiXSS $antiXss) {
+                $antiXss->setReplacement('[removed]');
+            }
+        );
+        static::assertTrue($found);
+        static::assertSame('<a href="[removed]">x</a>', $output);
+
+        // only "href" / "src": other attributes keep what is left, and a "?", "&" or "|" in front of the name is a
+        // parameter of a URL in the text
+        foreach (
+            [
+                '<a title="javascript:alert(1)">x</a>'        => '<a title="(1)">x</a>',
+                '<div data-src="javascript:alert(1)">x</div>' => '<div data-src="(1)">x</div>',
+                '<p>see ?src="javascript:alert(1)"</p>'      => '<p>see ?src="(1)"</p>',
+            ] as $input => $expected
+        ) {
+            [$output, $found] = self::clean($input);
+            static::assertTrue($found, 'testing: ' . $input);
+            static::assertSame($expected, $output, 'testing: ' . $input);
+        }
+
+        // and a URL without XSS is kept
+        foreach (['<a href="//example.com/x">x</a>', '<a href="https://example.com/?q=a>b">x</a>', '<img src="/a.png?x=1&amp;y=2">'] as $input) {
+            [$output, $found] = self::clean($input);
+            static::assertFalse($found, 'testing: ' . $input);
+            static::assertSame($input, $output, 'testing: ' . $input);
+        }
+    }
+
     public function testEvilTagDirectlyAfterLookalikeTagIsEncoded()
     {
         // side note in ANT-2026-RKI0UXIG: a tag directly after "<header>" skipped the evil-tag check

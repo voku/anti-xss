@@ -35,7 +35,7 @@ final class LaravelSecurityTest extends \PHPUnit\Framework\TestCase
             ],
             [
                 '<a href="&#38&#35&#49&#48&#54&#38&#35&#57&#55&#38&#35&#49&#49&#56&#38&#35&#57&#55&#38&#35&#49&#49&#53&#38&#35&#57&#57&#38&#35&#49&#49&#52&#38&#35&#49&#48&#53&#38&#35&#49&#49&#50&#38&#35&#49&#49&#54&#38&#35&#53&#56&#38&#35&#57&#57&#38&#35&#49&#49&#49&#38&#35&#49&#49&#48&#38&#35&#49&#48&#50&#38&#35&#49&#48&#53&#38&#35&#49&#49&#52&#38&#35&#49&#48&#57&#38&#35&#52&#48&#38&#35&#52&#57&#38&#35&#52&#49">Clickhere</a>',
-                '<a href="[removed](1)">Clickhere</a>',
+                '<a href="[removed]">Clickhere</a>',
             ],
             [
                 '&foo should not include a semicolon',
@@ -67,7 +67,7 @@ final class LaravelSecurityTest extends \PHPUnit\Framework\TestCase
             ],
             [
                 '<iframe/src="javascript:a=[alert&lpar;1&rpar;,confirm&#40;2&#41;,prompt%283%29];eval(a[0]);">',
-                '&lt;iframe/src="[removed](1),confirm&#40;2&#41;,prompt&#40;3&#41;];eval&#40;a[0]&#41;;"&gt;',
+                '&lt;iframe/src="[removed]"&gt;',
             ],
             [
                 '<div/style=content:url(data:image/svg+xml);visibility:visible onmouseover=alert(1)>x</div>',
@@ -91,7 +91,7 @@ final class LaravelSecurityTest extends \PHPUnit\Framework\TestCase
             ],
             [
                 '<iframe/src="data:text/html,<iframe%09onload=confirm(1);>">',
-                '&lt;iframe/src="data:text/html,&lt;iframe	[removed]&gt;">',
+                '&lt;iframe/src="[removed]"&gt;',
             ],
             [
                 '<math><a/xlink:href=javascript:prompt(1)>X',
@@ -163,15 +163,15 @@ final class LaravelSecurityTest extends \PHPUnit\Framework\TestCase
             ],
             [
                 '<math><solve i.e., x=2+2*2-2/2=? href="data:text/html,<script>prompt(1)</script>">X',
-                '&lt;math&gt;<solve i.e., x=2+2*2-2/2=? href="data:text/html,[removed]">X',
+                '&lt;math&gt;<solve i.e., x=2+2*2-2/2=? href="[removed]">X',
             ],
             [
                 '<iframe/src="j&Tab;AVASCRIP&NewLine;t:\u0061ler\u0074&#x28;1&#x29;">',
-                '&lt;iframe/src="[removed](1)"&gt;',
+                '&lt;iframe/src="[removed]"&gt;',
             ],
             [
                 '<iframe/src="javascript:void(alert(1))?alert(1):confirm(1),prompt(1)">',
-                '&lt;iframe/src="[removed](alert&#40;1&#41;)?alert&#40;1&#41;:confirm&#40;1&#41;,prompt&#40;1&#41;"&gt;',
+                '&lt;iframe/src="[removed]"&gt;',
             ],
             [
                 '<embed/src=javascript&colon;\u0061&#x6C;&#101%72t&#x28;1&#x29;>',
@@ -203,7 +203,7 @@ final class LaravelSecurityTest extends \PHPUnit\Framework\TestCase
             ],
             [
                 '<iframe/src="data&colon;text&sol;html,<s&Tab;cr&Tab;ip&Tab;t>confirm(1)</script>">',
-                '&lt;iframe/src="data:text/html,[removed]"&gt;',
+                '&lt;iframe/src="[removed]"&gt;',
             ],
             [
                 '<foo fscommand=case-insensitive><foo seekSegmentTime=whatever>',

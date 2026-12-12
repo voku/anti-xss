@@ -111,7 +111,7 @@ final class JsXssTest extends \PHPUnit\Framework\TestCase
 
         static::assertSame('', (new AntiXSS())->xss_clean('<SCRIPT SRC=http://ha.ckers.org/xss.js></SCRIPT>'));
 
-        static::assertSame('<IMG SRC="(\'XSS\');">', (new AntiXSS())->xss_clean('<IMG SRC="javascript:alert(\'XSS\');">'));
+        static::assertSame('<IMG SRC="">', (new AntiXSS())->xss_clean('<IMG SRC="javascript:alert(\'XSS\');">'));
 
         static::assertSame('<IMG >', (new AntiXSS())->xss_clean('<IMG SRC=javascript:alert(\'XSS\')>'));
 
@@ -129,15 +129,15 @@ final class JsXssTest extends \PHPUnit\Framework\TestCase
 
         static::assertSame('<IMG >', (new AntiXSS())->xss_clean('<IMG SRC=&#x6A&#x61&#x76&#x61&#x73&#x63&#x72&#x69&#x70&#x74&#x3A&#x61&#x6C&#x65&#x72&#x74&#x28&#x27&#x58&#x53&#x53&#x27&#x29>'));
 
-        static::assertSame('<IMG SRC="(\'XSS\');">', (new AntiXSS())->xss_clean('<IMG SRC="jav ascript:alert(\'XSS\');">'));
+        static::assertSame('<IMG SRC="">', (new AntiXSS())->xss_clean('<IMG SRC="jav ascript:alert(\'XSS\');">'));
 
-        static::assertSame('<IMG SRC="(\'XSS\');">', (new AntiXSS())->xss_clean('<IMG SRC="jav&#x09;ascript:alert(\'XSS\');">'));
+        static::assertSame('<IMG SRC="">', (new AntiXSS())->xss_clean('<IMG SRC="jav&#x09;ascript:alert(\'XSS\');">'));
 
-        static::assertSame('<IMG src="">', (new AntiXSS())->xss_clean('<IMG SRC="jav\nascript:alert(\'XSS\');">'));
+        static::assertSame('<IMG SRC="">', (new AntiXSS())->xss_clean('<IMG SRC="jav\nascript:alert(\'XSS\');">'));
 
         static::assertSame('<IMG >', (new AntiXSS())->xss_clean('<IMG SRC=java\0script:alert(\"XSS\")>'));
 
-        static::assertSame('<IMG SRC=" &#14;  (\'XSS\');">', (new AntiXSS())->xss_clean('<IMG SRC=" &#14;  javascript:alert(\'XSS\');">'));
+        static::assertSame('<IMG SRC="">', (new AntiXSS())->xss_clean('<IMG SRC=" &#14;  javascript:alert(\'XSS\');">'));
 
         static::assertSame('', (new AntiXSS())->xss_clean('<SCRIPT/XSS SRC="http://ha.ckers.org/xss.js"></SCRIPT>'));
 
@@ -198,7 +198,7 @@ final class JsXssTest extends \PHPUnit\Framework\TestCase
         // 正常的url
         static::assertSame('<DIV >', (new AntiXSS())->xss_clean('<DIV STYLE="background: url (ooxx);">'));
 
-        static::assertSame('<IMG SRC=\'("XSS")\'>', (new AntiXSS())->xss_clean('<IMG SRC=\'vbscript:msgbox("XSS")\'>'));
+        static::assertSame('<IMG SRC=\'\'>', (new AntiXSS())->xss_clean('<IMG SRC=\'vbscript:msgbox("XSS")\'>'));
 
         static::assertSame('<IMG SRC="">', (new AntiXSS())->xss_clean('<IMG SRC="livescript:[code]">'));
 
@@ -222,11 +222,11 @@ final class JsXssTest extends \PHPUnit\Framework\TestCase
         static::assertSame('&lt;!--[if gte IE 4]>&lt;![endif]--&gt; END', (new AntiXSS())->xss_clean('<!--[if gte IE 4]><SCRIPT >alert(\'XSS\');</SCRIPT><![endif]--> END'));
 
         // HTML5新增实体编码 冒号&colon; 换行&NewLine;
-        static::assertSame('<a href="(/xss/)">', (new AntiXSS())->xss_clean('<a href="javascript&colon;alert(/xss/)">'));
+        static::assertSame('<a href="">', (new AntiXSS())->xss_clean('<a href="javascript&colon;alert(/xss/)">'));
         static::assertSame('<a href="javascript&colonalert(/xss/)">', (new AntiXSS())->xss_clean('<a href="javascript&colonalert(/xss/)">'));
         static::assertSame('<a href="a&NewLine;b">', (new AntiXSS())->xss_clean('<a href="a&NewLine;b">'));
         static::assertSame('<a href="a&NewLineb">', (new AntiXSS())->xss_clean('<a href="a&NewLineb">'));
-        static::assertSame('<a href="(1)">', (new AntiXSS())->xss_clean('<a href="javasc&NewLine;ript&colon;alert(1)">'));
+        static::assertSame('<a href="">', (new AntiXSS())->xss_clean('<a href="javasc&NewLine;ript&colon;alert(1)">'));
 
         // data URI 协议过滤
         static::assertSame('<a href="">', (new AntiXSS())->xss_clean('<a href="data:">'));
@@ -238,9 +238,9 @@ final class JsXssTest extends \PHPUnit\Framework\TestCase
         static::assertSame('<img src="">', (new AntiXSS())->xss_clean('<img src="data: aaa/text;">'));
         static::assertSame('<img src="">', (new AntiXSS())->xss_clean('<img src="data:image/png; base64; ofdkofiodiofl">'));
         static::assertSame('<img src="data:image/png; base64, iVBORw0KGgoAAAANSUhEUgAAAAUAAAAFCAYAAACNbyblAAAAHElEQVQI12P4//8/w38GIAXDIBKE0DHxgljNBAAO9TXL0Y4OHwAAAABJRU5ErkJggg==">', (new AntiXSS())->xss_clean('<img src="data:image/png; base64, iVBORw0KGgoAAAANSUhEUgAAAAUAAAAFCAYAAACNbyblAAAAHElEQVQI12P4//8/w38GIAXDIBKE0DHxgljNBAAO9TXL0Y4OHwAAAABJRU5ErkJggg==">'));
-        static::assertSame('<img src="   PHN2ZyB4bWxuczpzdmc9Imh0dH A6Ly93d3cudzMub3JnLzIwMDAvc3ZnIiB4bWxucz0iaHR0cDovL3d3dy53My5vcmcv MjAwMC9zdmciIHhtbG5zOnhsaW5rPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hs aW5rIiB2ZXJzaW9uPSIxLjAiIHg9IjAiIHk9IjAiIHdpZHRoPSIxOTQiIGhlaWdodD0iMjAw IiBpZD0ieHNzIj48c2NyaXB0IHR5cGU9InRleHQvZWNtYXNjcmlwdCI+YWxlcnQoIlh TUyIpOzwvc2NyaXB0Pjwvc3ZnPg==">', (new AntiXSS())->xss_clean('<img src="data:image/svg+xml  ;   base64  ,   PHN2ZyB4bWxuczpzdmc9Imh0dH A6Ly93d3cudzMub3JnLzIwMDAvc3ZnIiB4bWxucz0iaHR0cDovL3d3dy53My5vcmcv MjAwMC9zdmciIHhtbG5zOnhsaW5rPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hs aW5rIiB2ZXJzaW9uPSIxLjAiIHg9IjAiIHk9IjAiIHdpZHRoPSIxOTQiIGhlaWdodD0iMjAw IiBpZD0ieHNzIj48c2NyaXB0IHR5cGU9InRleHQvZWNtYXNjcmlwdCI+YWxlcnQoIlh TUyIpOzwvc2NyaXB0Pjwvc3ZnPg==">'));
+        static::assertSame('<img src="">', (new AntiXSS())->xss_clean('<img src="data:image/svg+xml  ;   base64  ,   PHN2ZyB4bWxuczpzdmc9Imh0dH A6Ly93d3cudzMub3JnLzIwMDAvc3ZnIiB4bWxucz0iaHR0cDovL3d3dy53My5vcmcv MjAwMC9zdmciIHhtbG5zOnhsaW5rPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hs aW5rIiB2ZXJzaW9uPSIxLjAiIHg9IjAiIHk9IjAiIHdpZHRoPSIxOTQiIGhlaWdodD0iMjAw IiBpZD0ieHNzIj48c2NyaXB0IHR5cGU9InRleHQvZWNtYXNjcmlwdCI+YWxlcnQoIlh TUyIpOzwvc2NyaXB0Pjwvc3ZnPg==">'));
 
-        static::assertSame('<img src="PHNjcmlwdD5hbGVydCgnWFNTJyk8L3NjcmlwdD4K">', (new AntiXSS())->xss_clean('<img src="data:text/html;base64,PHNjcmlwdD5hbGVydCgnWFNTJyk8L3NjcmlwdD4K">'));
+        static::assertSame('<img src="">', (new AntiXSS())->xss_clean('<img src="data:text/html;base64,PHNjcmlwdD5hbGVydCgnWFNTJyk8L3NjcmlwdD4K">'));
 
         // HTML备注处理
         static::assertSame('&lt;!--                               --&gt;', (new AntiXSS())->xss_clean('<!--                               -->'));

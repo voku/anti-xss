@@ -956,12 +956,23 @@ final class AntiXSS
                     }
                 }
 
-                foreach ($matchesTmp as $attr) {
+                foreach ($matchesTmp as $quotedAttribute => $attr) {
                     if ($attr !== '') {
                         $urlPartClean = $this->_nested_clean($attr);
 
                         if ($urlPartClean !== false) {
                             $this->_xss_found = true;
+
+                            // INFO: a URL ("href" / "src", also e.g. "xlink:href") with XSS in it is emptied, like in
+                            //       "_js_removal_callback()": what the filters keep of it is still a URL, e.g.
+                            //       "javascript&colon;x=1//evil.example" was changed to "//evil.example" (a link to
+                            //       another host) and "javascript:alert(1)" to "(1)"; a "?", "&" or "|" in front of the
+                            //       name is a parameter of a URL in the text, not an attribute
+                            //
+                            // INFO: "false" (PCRE failed) -> fail closed (emptied)
+                            if (\preg_match('/^(?:href|src)\s*=/i', (string) $quotedAttribute) !== 0) {
+                                $urlPartClean = $this->_replacement;
+                            }
 
                             $urlPartClean = \str_replace(['&lt;', '&gt;'], [self::PLACEHOLDER_LT, self::PLACEHOLDER_GT], $urlPartClean);
                             $urlPartClean = $this->_rawurldecode($urlPartClean);

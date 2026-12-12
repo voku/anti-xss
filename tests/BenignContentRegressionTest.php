@@ -128,14 +128,14 @@ final class BenignContentRegressionTest extends \PHPUnit\Framework\TestCase
     {
         foreach (
             [
-                '<a title="1 > 0" href="javascript:alert(1)">x</a>'                    => '<a title="1 > 0" href="(1)">x</a>',
-                '<img alt="a > b" src="javascript:alert(1)">'                         => '<img alt="a > b" src="(1)">',
+                '<a title="1 > 0" href="javascript:alert(1)">x</a>'                    => '<a title="1 > 0" href="">x</a>',
+                '<img alt="a > b" src="javascript:alert(1)">'                         => '<img alt="a > b" src="">',
                 '<img alt="a > b" onerror="alert(1)" src=x>'                          => '<img alt="a > b" >',
                 '<img src="a.png" alt=\'a > b\' onerror=alert(1) />'                    => '<img src="a.png" alt=\'a > b\' />',
                 '<a href="#" title="<img src=x onerror=alert(1)>">x</a>'              => '<a href="#" title="&lt;img >">x</a>',
                 // a quote only starts a value behind the "=": here the tag ends at the first ">" for the browser, too
                 '<a title=x>y href="javascript:alert(1)">z</a>'                       => '<a >y href="(1)">z</a>',
-                '<a title=x"y>z" href="javascript:alert(1)">z</a>'                    => '<a >z" href="(1)">z</a>',
+                '<a title=x"y>z" href="javascript:alert(1)">z</a>'                    => '<a >z" href="">z</a>',
                 // an attribute name can start with "<": the tag ends behind it
                 '<img <svg=""> src="x">'                                              => '<img svg=""> src="x">',
             ] as $html => $expected

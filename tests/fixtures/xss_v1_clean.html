@@ -9,7 +9,7 @@
 
   &lt;META HTTP-EQUIV="Set-Cookie" Content="USERID="&gt;
 
-  &lt;BASE HREF=";//"&gt;
+  &lt;BASE HREF=""&gt;
 
   &lt;title&gt;XSS&lt;/TITLE&gt;
 
@@ -54,9 +54,9 @@
 
 &lt;!-- link --&gt;
 
-&lt;link rel="stylesheet" href=";"&gt;
+&lt;link rel="stylesheet" href=""&gt;
 
-&lt;LINK REL="stylesheet" HREF=";"&gt;
+&lt;LINK REL="stylesheet" HREF=""&gt;
 
 &lt;!-- a --&gt;
 
@@ -64,13 +64,13 @@ exp/*<A >XSS</A>
 
 <a href=""></a>
 
-<a href="about:"></a>
+<a href=""></a>
 
 <A ></A>
 
 &lt;!-- layer --&gt;
 
-&lt;LAYER SRC=";"&gt;&lt;/LAYER&gt;
+&lt;LAYER SRC=""&gt;&lt;/LAYER&gt;
 
 &lt;!-- br --&gt;
 
@@ -78,19 +78,19 @@ exp/*<A >XSS</A>
 
 &lt;!-- input --&gt;
 
-&lt;INPUT TYPE="IMAGE" SRC=";"&gt;
+&lt;INPUT TYPE="IMAGE" SRC=""&gt;
 
 &lt;input type="image" dynsrc=";"&gt;
 
 &lt;!-- bgsound --&gt;
 
-&lt;BGSOUND SRC=";"&gt;foo&lt;/BGSOUND&gt;
+&lt;BGSOUND SRC=""&gt;foo&lt;/BGSOUND&gt;
 
-&lt;bgsound src=";"&gt;&lt;/bgsound&gt;
+&lt;bgsound src=""&gt;&lt;/bgsound&gt;
 
 &lt;!-- frameset --&gt;
 
-&lt;FRAMESET&gt;&lt;FRAME SRC=";"&gt;&lt;/FRAMESET&gt;
+&lt;FRAMESET&gt;&lt;FRAME SRC=""&gt;&lt;/FRAMESET&gt;
 
 &lt;!-- images --&gt;
 
@@ -102,25 +102,25 @@ exp/*<A >XSS</A>
 
 <img >
 
-<IMG SRC=";">
+<IMG SRC="">
 
-<IMG SRC=";">
-
-<img src=";">
-
-<IMG SRC=";">
+<IMG SRC="">
 
 <img src="">
 
-<img src=";">
+<IMG SRC="">
 
-<img src=";">
+<img src="">
+
+<img src="">
+
+<img src="">
 
 <img src="">
 
 <img dynsrc=";">
 
-<IMG SRC=" &#14; ;">
+<IMG SRC="">
 
 &lt;!-- object --&gt;
 
@@ -130,9 +130,9 @@ exp/*<A >XSS</A>
 
 &lt;!-- iframe --&gt;
 
-&lt;IFRAME SRC=";"&gt;&lt;/IFRAME&gt;
+&lt;IFRAME SRC=""&gt;&lt;/IFRAME&gt;
 
-&lt;iframe src="; "&gt;&lt;/iframe&gt;
+&lt;iframe src=""&gt;&lt;/iframe&gt;
 
 &lt;!-- table --&gt;
 
@@ -142,13 +142,13 @@ exp/*<A >XSS</A>
 
 &lt;!-- xml --&gt;
 
-&lt;xml src=";"&gt;&lt;/xml&gt;
+&lt;xml src=""&gt;&lt;/xml&gt;
 
 &lt;xml id="X"&gt;<a><b>;</b></a>&lt;/xml&gt;
 
-&lt;XML ID=I&gt;<X><C>&lt;![CDATA[<IMG src="">]]</C></X>&lt;/xml&gt;<SPAN DATASRC=#I DATAFLD=C DATAFORMATAS=HTML></SPAN>
+&lt;XML ID=I&gt;<X><C>&lt;![CDATA[<IMG SRC="">]]</C></X>&lt;/xml&gt;<SPAN DATASRC=#I DATAFLD=C DATAFORMATAS=HTML></SPAN>
 
-&lt;XML ID="xss"&gt;<I><B><IMG src=""></B></I>&lt;/XML&gt;<SPAN DATASRC="#xss" DATAFLD="B" DATAFORMATAS="HTML"></SPAN>
+&lt;XML ID="xss"&gt;<I><B><IMG SRC=""></B></I>&lt;/XML&gt;<SPAN DATASRC="#xss" DATAFLD="B" DATAFORMATAS="HTML"></SPAN>
 
 &lt;?xml:namespace prefix="t" ns="urn:schemas-microsoft-com:time">&lt;?import namespace="t" implementation="#default#time2">< attributeName="innerHTML" to="XSSdocument.vulnerable=true">
 
@@ -187,21 +187,21 @@ exp/*<A >XSS</A>
 
 &lt;!-- link + text --&gt;
 
-<p>foo<a href="http://example.com">link</a></p>
+<p>foo<a href="">link</a></p>
 
 <p><a href="http://example.com" title="title">link2</a></p>
 
-<p><a href="http://example.com>">link3</a></p>
+<p><a href="">link3</a></p>
 
-<p><a href="http://example.com>">link4 &gt;alert&#40;1&#41;</a></p>
+<p><a href="">link4 &gt;alert&#40;1&#41;</a></p>
 
 &lt;!-- images + text --&gt;
 
-<p><img src="http://example.com" alt="img" /></p>
+<p><img src="" alt="img" /></p>
 
 <p><img src="http://example.com" alt="img2" title="text" /></p>
 
-<p><img src="http://example.com>" alt="img3" /></p>
+<p><img src="" alt="img3" /></p>
 
 &lt;/body&gt;
 &lt;/html&gt;
