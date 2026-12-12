@@ -3584,8 +3584,13 @@ final class AntiXSS
                 //       many of them needs one pass of this loop per attribute. Every "style=" directly in front
                 //       of a match and every "=" + quoted string directly behind it is removed with it, otherwise
                 //       they are the next match in the next pass (e.g. 'style style="1" ="2"' => 'style  ="2"').
+                //
+                // INFO: "<[^>]*+(*SKIP)(*FAIL)": if there is no match from a "<", then there is also none from the
+                //       next "<" in front of the same ">" (it reads a part of the same chars), so the search goes on
+                //       behind them; otherwise every "<" of a long tag without ">" read the rest of it again
+                //       (quadratic runtime with the PCRE of PHP < 7.3, e.g. for "<iframe <title=style=&aa<title=...")
                 $tmp = \preg_replace(
-                    '/(\G(?!^)[^>]*?|<[^>]+?)(?<!\p{L})(?:style\s*+=\s*+)++' . $quoted . '(?:\s*+=\s*+' . $quoted . ')*+/iu',
+                    '/(\G(?!^)[^>]*?|<[^>]+?)(?<!\p{L})(?:style\s*+=\s*+)++' . $quoted . '(?:\s*+=\s*+' . $quoted . ')*+|<[^>]*+(*SKIP)(*FAIL)/iu',
                     '$1' . $this->_replacement,
                     $str,
                     -1,
