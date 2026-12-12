@@ -3563,14 +3563,8 @@ final class AntiXSS
             $this->_guardAgainstNonConvergingLoop($iterations, __METHOD__);
             $count = $temp_count = 0;
 
-            // find occurrences of illegal attribute strings with and without quotes (" and ' are octal quotes)
-            $strTmp = \preg_replace(
-                '/(.*)((?:<[^>]+)(?<!\p{L}))(?:' . $this->_cache_evil_attributes_regex_string . ')(?:\s*=\s*)(?:\'(?:.*?)\'|"(?:.*?)")(.*)/ius',
-                '$1$2' . $this->_replacement . '$3',
-                $str,
-                -1,
-                $temp_count
-            );
+            // find occurrences of illegal attribute strings with quotes (" and ' are octal quotes)
+            $strTmp = $this->_remove_quoted_evil_attributes_in_tags($str, $temp_count);
             if ($strTmp === null) {
                 $temp_count = 0;
                 $strTmp = \preg_replace(
@@ -3647,6 +3641,80 @@ final class AntiXSS
         } while ($count);
 
         return (string) $str;
+    }
+
+    /**
+     * Remove every evil attribute with a quoted value (e.g. 'srcdoc="..."'), whose name is in a tag: behind a "<" and
+     * at least one other char, without a ">" in front of it. The quoted value can contain a ">".
+     *
+     * <p>
+     * <br />
+     * INFO: The regex "(.*)(<[^>]+(?<!\p{L}))(?:evil)\s*=\s*(?:'.*?'|".*?")(.*)" did the same, but it removed only the
+     *       last match per call, and every "<" was a start, from which "[^>]+" ran up to the next ">" and then back
+     *       over every char. So for a long run of "<" without a ">" and an evil name without a quoted value (no
+     *       match), every call needed the whole "pcre.backtrack_limit" (about 0.25 s per value, e.g. for every
+     *       quoted attribute value, that is cleaned with a nested call). Here every name is found once, and the
+     *       "<" and ">" in front of the names are found in one pass over the string.
+     * </p>
+     *
+     * @param string $str
+     * @param int    $count <p>the number of removed attributes</p>
+     *
+     * @return string|null <p>null, if a regex failed</p>
+     */
+    private function _remove_quoted_evil_attributes_in_tags($str, &$count)
+    {
+        $count = 0;
+
+        // INFO: the value is in a lookahead, so that a value does not hide a name in it, if the name of the value is
+        //       no attribute name of a tag (e.g. 'x srcdoc="<b srcdoc=\'1\'>"')
+        $found = \preg_match_all(
+            '/(?<!\p{L})(?:' . $this->_cache_evil_attributes_regex_string . ')(?=(\s*+=\s*+(?:\'[^\']*+\'|"[^"]*+")))/ius',
+            $str,
+            $matches,
+            \PREG_SET_ORDER | \PREG_OFFSET_CAPTURE
+        );
+        if ($found === false) {
+            return null;
+        }
+
+        if ($found === 0) {
+            return $str;
+        }
+
+        $result = '';
+        $offset = 0;
+        $scanned = 0;
+        $lastLt = -1;
+        $secondLastLt = -1;
+        $lastGt = -1;
+        foreach ($matches as $match) {
+            $start = $match[0][1];
+
+            // the positions of the last "<" (and the one in front of it) and of the last ">" in front of the name
+            while (($scanned += \strcspn($str, '<>', $scanned)) < $start) {
+                if ($str[$scanned] === '<') {
+                    $secondLastLt = $lastLt;
+                    $lastLt = $scanned;
+                } else {
+                    $lastGt = $scanned;
+                }
+                ++$scanned;
+            }
+
+            // "<" + at least one char + the name, and no ">" in between (the char directly in front of the name can
+            // be a "<", if there is another "<" in front of it)
+            $lt = $lastLt < $start - 1 ? $lastLt : $secondLastLt;
+            if ($lt === -1 || $lt < $lastGt || $start < $offset) {
+                continue;
+            }
+
+            $result .= \substr($str, $offset, $start - $offset) . $this->_replacement;
+            $offset = $start + \strlen($match[0][0]) + \strlen($match[1][0]);
+            ++$count;
+        }
+
+        return $count === 0 ? $str : $result . \substr($str, $offset);
     }
 
     /**

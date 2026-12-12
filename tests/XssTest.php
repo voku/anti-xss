@@ -4634,7 +4634,59 @@ nodeValue+outerHTML>/*click me', $str);
     }
 
     /**
-     * The open html-tags are found with the states of the HTML tokenizer, from every "<" or "</" + ASCII letter.
+     * The evil attributes with a quoted value are removed in one pass, every name is found once (the old regex
+     * "(.*)(<[^>]+(?<!\p{L}))(?:evil)...(.*)" removed only the last match per call, and without a match it needed the
+     * whole "pcre.backtrack_limit" for a long run of "<" without ">": ~0.25 s per distinct attribute value).
+     */
+    public function testQuotedEvilAttributesInTagsAreRemovedInOnePass()
+    {
+        $method = new \ReflectionMethod(AntiXSS::class, '_remove_quoted_evil_attributes_in_tags');
+        $method->setAccessible(true);
+        $antiXss = new AntiXSS();
+
+        // init the regex cache
+        $init = new \ReflectionMethod(AntiXSS::class, '_remove_evil_attributes');
+        $init->setAccessible(true);
+        static::assertSame('<b >', $init->invoke($antiXss, '<b srcdoc="x">'));
+
+        foreach (
+            [
+                '<a srcdoc="x">'                    => ['<a >', 1],
+                '<a srcdoc = \'x\' formaction="y">' => ['<a  >', 2],
+                '<a srcdoc="x>y" b>'                => ['<a  b>', 1],
+                '<a<srcdoc="x">'                    => ['<a<>', 1],
+                '<a srcdoc="<b srcdoc=\'1\'>">'     => ['<a >', 1],
+                // at least one char between "<" and the name, no ">" in between, no letter in front of the name
+                '<srcdoc="x">'           => ['<srcdoc="x">', 0],
+                'x srcdoc="y"'           => ['x srcdoc="y"', 0],
+                '<a b>srcdoc="x"'        => ['<a b>srcdoc="x"', 0],
+                '<a title=">" srcdoc=""' => ['<a title=">" srcdoc=""', 0],
+                '<a xsrcdoc="x">'        => ['<a xsrcdoc="x">', 0],
+                // no quoted value
+                '<a srcdoc=x>'   => ['<a srcdoc=x>', 0],
+                '<a srcdoc="x>'  => ['<a srcdoc="x>', 0],
+            ] as $input => $expected
+        ) {
+            $count = 0;
+            static::assertSame($expected[0], $method->invokeArgs($antiXss, [$input, &$count]), 'testing: ' . $input);
+            static::assertSame($expected[1], $count, 'testing: ' . $input);
+        }
+
+        // runtime: many distinct attribute values (each is cleaned with a nested call) with a long run of "<" without
+        // ">" and an evil name without a quoted value (the old regex: ~10 s, found by the fuzz test "FuzzTest")
+        $input = '';
+        for ($i = 0; $i < 40; ++$i) {
+            $input .= '<b title="' . $i . \str_repeat('  %3C', 2000) . 'srcdoc= x">y</b>';
+        }
+        $expected = (new AntiXSS())->xss_clean($input);
+        $result = $this->cleanInSeparateProcessWithoutCoverage($input);
+        static::assertSame($expected, $result['output']);
+        static::assertLessThan(5.0, $result['duration']);
+    }
+
+    /**
+     * The open html-tags are found with the states of the HTML tokenizer, from every "<" or "</" + ASCII letter,
+     * and the bogus comments ("<!", "<?" and "</" + no ASCII letter) that are not closed.
      */
     public function testEveryPossibleOpenHtmlTagIsFound()
     {
