@@ -2549,8 +2549,9 @@ final class AntiXSS
         //       not changed in this or in the previous pass of the loop in "_remove_disallowed_javascript()" is not
         //       checked again: otherwise every pass repeats the nested "xss_clean()"-calls below for all tags
         //
-        // INFO: "$match[1]" never contains ">", so the key is unique
-        $cacheKey = $search . $match[1] . '>' . $match[0];
+        // INFO: "$match[1]" can contain ">" (in a quoted value, see "_js_removal_tag_regex()"), so its length is a
+        //       part of the key, too
+        $cacheKey = $search . \strlen($match[1]) . ':' . $match[1] . $match[0];
         if (isset($this->_cache_js_removal_unchanged_tags[$cacheKey])) {
             $this->_cache_js_removal_unchanged_tags[$cacheKey] = true;
 
@@ -2996,6 +2997,43 @@ final class AntiXSS
     }
 
     /**
+     * The regex for a start tag in "_remove_disallowed_javascript()"; group 1 are the attributes.
+     *
+     * <p>
+     * <br />
+     * INFO: The attributes are read with the states of the HTML tokenizer (WHATWG HTML, "Tokenization": tag name,
+     *       before / after attribute name, attribute name, before attribute value, attribute value and self-closing
+     *       start tag state), so that a ">" in a quoted attribute value does not end the tag. Before, the tag ended
+     *       at the first ">", so that e.g. '<img src="a.png" alt="a > b">' was cut to '<img src="a.png" > b">' and
+     *       reported as XSS ("_filter_attributes()" only keeps the quoted attributes of the part in front of it).
+     *
+     *       A quote only starts a value directly behind the "=" (+ whitespace); elsewhere it is a char of the
+     *       attribute name or of an unquoted value, like for the browser (e.g. '<a title=x"y>z">' ends at the first
+     *       ">"). So the match never ends behind the ">" that ends the tag for the browser.
+     *
+     *       Runtime: every part is possessive and every char is matched by one part only, so a match is linear and
+     *       it always ends at the ">" (or at the end of the string).
+     * </p>
+     *
+     * @param string $tagName <p>The tag name (a regex), e.g. "img".</p>
+     * @param string $tail    <p>The regex behind the attributes, e.g. "(?:>|$)".</p>
+     *
+     * @return string
+     */
+    private static function _js_removal_tag_regex($tagName, $tail)
+    {
+        // INFO: "\v" is no whitespace for the HTML tokenizer (it is a char of the name or of the value)
+        $ws = '\t\n\f\r ';
+        $attribute = '[^' . $ws . '/>][^' . $ws . '/>=]*+'
+                     . '(?:[' . $ws . ']*+=[' . $ws . ']*+(?:"[^"]*+(?:"|\z)|\'[^\']*+(?:\'|\z)|[^' . $ws . '>]*+))?+';
+
+        // INFO: "(?=[^\p{L}@>])" + the rest of the tag name -> like the old "[^\p{L}@>]+" in front of the attributes
+        return '#<' . $tagName . '(?=[^\p{L}@>])[^' . $ws . '/>]*+[' . $ws . '/]*+'
+               . '((?:' . $attribute . '(?:[' . $ws . '/]*+' . $attribute . ')*+)?+[' . $ws . '/]*?)'
+               . $tail . '#iu';
+    }
+
+    /**
      * Remove disallowed Javascript in links or img tags
      *
      * <p>
@@ -3033,7 +3071,7 @@ final class AntiXSS
 
             if (\stripos($str, '<a') !== false) {
                 $strTmp = \preg_replace_callback(
-                    '#<a[^\p{L}@>]+([^>]*?)(?:>|$)#iu',
+                    self::_js_removal_tag_regex('a', '(?:>|$)'),
                     [$this, '_js_link_removal_callback'],
                     $str
                 );
@@ -3049,7 +3087,7 @@ final class AntiXSS
 
             if (\stripos($str, '<img') !== false) {
                 $strTmp = \preg_replace_callback(
-                    '#<img[^\p{L}@>]+([^>]*?)(?:\s?/?>|$)#iu',
+                    self::_js_removal_tag_regex('img', '(?:\s?/?>|$)'),
                     function ($matches) {
                         if ($this->_is_base64_image($matches[1])) {
                             return $matches[0];
@@ -3077,7 +3115,7 @@ final class AntiXSS
 
             if (\stripos($str, '<audio') !== false) {
                 $strTmp = \preg_replace_callback(
-                    '#<audio[^\p{L}@>]+([^>]*?)(?:\s?/?>|$)#iu',
+                    self::_js_removal_tag_regex('audio', '(?:\s?/?>|$)'),
                     [$this, '_js_src_removal_callback'],
                     $str
                 );
@@ -3093,7 +3131,7 @@ final class AntiXSS
 
             if (\stripos($str, '<video') !== false) {
                 $strTmp = \preg_replace_callback(
-                    '#<video[^\p{L}@>]+([^>]*?)(?:\s?/?>|$)#iu',
+                    self::_js_removal_tag_regex('video', '(?:\s?/?>|$)'),
                     [$this, '_js_src_removal_callback'],
                     $str
                 );
@@ -3109,7 +3147,7 @@ final class AntiXSS
 
             if (\stripos($str, '<source') !== false) {
                 $strTmp = \preg_replace_callback(
-                    '#<source[^\p{L}@>]+([^>]*)(?:\s?/?>|$)#iu',
+                    self::_js_removal_tag_regex('source', '(?:\s?/?>|$)'),
                     [$this, '_js_src_removal_callback'],
                     $str
                 );

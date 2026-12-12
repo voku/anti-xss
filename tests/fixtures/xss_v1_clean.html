@@ -116,7 +116,7 @@ exp/*<A >XSS</A>
 
 <img src=";">
 
-<img >" ="document.vulnerable=true;">
+<img src="">
 
 <img dynsrc=";">
 
@@ -191,9 +191,9 @@ exp/*<A >XSS</A>
 
 <p><a href="http://example.com" title="title">link2</a></p>
 
-<p><a >">link3</a></p>
+<p><a href="http://example.com>">link3</a></p>
 
-<p><a >">link4 &gt;alert&#40;1&#41;</a></p>
+<p><a href="http://example.com>">link4 &gt;alert&#40;1&#41;</a></p>
 
 &lt;!-- images + text --&gt;
 
@@ -201,7 +201,7 @@ exp/*<A >XSS</A>
 
 <p><img src="http://example.com" alt="img2" title="text" /></p>
 
-<p><img >" alt="img3" /></p>
+<p><img src="http://example.com>" alt="img3" /></p>
 
 &lt;/body&gt;
 &lt;/html&gt;

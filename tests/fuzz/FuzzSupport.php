@@ -291,7 +291,7 @@ final class FuzzSupport
         'https://example.com/', 'https://example.com/a/b?x=1&amp;y=2#top', 'http://example.org/path/file.html',
         '/relative/path', '../up.html', '#anchor', '?q=search+term', 'mailto:info@example.com', 'tel:+49-30-1234567',
         'https://example.com/%C3%A4%20x', 'https://例え.jp/パス', 'https://example.com/?redirect=%2Fhome',
-        'ftp://example.com/file.txt',
+        'ftp://example.com/file.txt', 'https://example.com/?q=a>b',
     ];
 
     /**
@@ -372,9 +372,8 @@ final class FuzzSupport
     /**
      * Harmless html, that "xss_clean()" must return unchanged and must not report.
      *
-     * INFO: "<a>" and "<img>" only get quoted attribute values without a raw ">" here: "_filter_attributes()" keeps
-     *       only attributes with a quoted value on them (on purpose), and a ">" in a quoted value ends the tag for
-     *       the regexes of "_remove_disallowed_javascript()" (known, e.g. '<img src="a.png" alt="a > b">')
+     * INFO: "<a>" and "<img>" only get quoted attribute values here: "_filter_attributes()" keeps only attributes
+     *       with a quoted value on them (on purpose)
      *
      * @param int $depth
      *
@@ -431,9 +430,6 @@ final class FuzzSupport
             // INFO: a "<" in a tag is always encoded (on purpose, the value is the same for the browser, e.g. against
             //       mutation XSS via the serialization of attributes)
             $value = \str_replace('<', '&lt;', self::randomHarmlessValue($name));
-            if ($tag === 'a' || $tag === 'img') {
-                $value = \str_replace('>', '&gt;', $value);
-            }
 
             if (\strpos($value, '"') === false) {
                 $html .= ' ' . $name . '="' . $value . '"';

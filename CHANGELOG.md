@@ -2,6 +2,8 @@
 
 ### master (unreleased)
 
+- fix: a ">" in a quoted attribute value does not end "<a>", "<img>", "<audio>", "<video>" and "<source>" anymore: e.g. '<img src="a.png" alt="a > b">' was changed to '<img src="a.png" > b">' and reported as XSS (and '<a href="#" title="<img src=x onerror=alert(1)>">' to '<a href="#">">'); the attributes are read with the states of the HTML tokenizer now (a quote only starts a value behind the "=", so e.g. '<a title=x>y' still ends at the first ">"), the removal of "javascript:" and other filters in these tags work as before; the harmless-input property test now also uses a raw ">" in the values of "<a>" and "<img>"
+- tests: regenerate the differential corpus (38 of 2000 results changed for the ">" fix, "found" is unchanged, all reviewed) and update the fixtures
 - fix: a "<" + whitespace is text (like in the HTML tokenizer), so it is not encoded and reported as XSS anymore (e.g. "a < (b)" or "if a &lt; b && c"), and in "<p>1 < 2</p><b>x</b>" the "<" of every following tag is not encoded anymore; so the side effects of a changed string are gone, too (e.g. a removed zero width joiner in "क्‍ष" or an emoji sequence next to it)
 - fix: a tag name that only starts with the name of an evil tag is another element and is not encoded and reported as XSS anymore (e.g. '<header class="x">' for "head", '<metadata-list>' for "meta", '<styled-box>' for "style" or '<stylesheet xmlns="...">'); "<script/src=...>", "<script\v...>" and "<xml:namespace ...>" are still encoded
 - fix: "isXssFound()" is false (not null) after "xss_clean()" of an empty array
