@@ -1068,7 +1068,7 @@ xmlns:x="http://www.w3.org/1999/xhtml ">alert(1&#00000041;' => '&lt;?xml version
             '<!-- `<img/src=xx:xx onerror=alert(1)//--!>'                                                                                                                                                                               => '&lt;!-- `<img/>',
             '<title onpropertychange=alert(1)></title><title title=></title>'                                                                                                                                                           => '&lt;title &gt;&lt;/title&gt;&lt;title title=&gt;&lt;/title&gt;',
             '<​iframe src="data:text/html,&lt;iframe src=\'data:text/html,%26lt;iframe onload=alert(1)&gt;\'&gt;"></iframe>'                                                                                                            => '&lt; iframe src="data:text/html,&lt;iframe src=\'data:text/html,&lt;iframe &gt;\'>">&lt;/iframe&gt;',
-            '<!--<img src="--><​img src=x onerror=alert(1)//">'                                                                                                                                                                         => '&lt;!--<img >&lt; img src=x ">',
+            '<!--<img src="--><​img src=x onerror=alert(1)//">'                                                                                                                                                                         => '&lt;!--<img >< img src=x ">',
             '<​frameset onload=alert(1)>'                                                                                                                                                                                               => '&lt; frameset &gt;',
             '<​body oninput=alert(1)><​input autofocus>'                                                                                                                                                                                => '&lt; body &gt;&lt; input autofocus&gt;',
             '<​video poster=javascript:alert(1)//></video>'                                                                                                                                                                             => '&lt; video poster=(1)//&gt;&lt;/video&gt;',
@@ -2772,7 +2772,7 @@ nodeValue+outerHTML>/*click me', $str);
             ],
             [
                 '< $2.20< <script< >alert(0);//<</ script >',
-                '&lt; $2.20&lt; ',
+                '< $2.20< ',
                 'script',
                 'HTML tag stripping evasion -- double opening brackets + x.',
             ],

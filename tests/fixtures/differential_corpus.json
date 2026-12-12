@@ -26,7 +26,7 @@
     },
     {
         "input": "alert(1)x%0dbase64,<svghref=>expression(<!--<x:script>",
-        "output": "alert&#40;1&#41;x\rbase64,&lt;svghref=&gt;&lt;!--",
+        "output": "alert&#40;1&#41;x%0dbase64,<svghref=>&lt;!--",
         "found": true
     },
     {
@@ -151,7 +151,7 @@
     },
     {
         "input": "image/svg+xml<svgPHNjcmlwdD4=srcdoc=script&#x3a&quot;onerror=&lt;<style><img ",
-        "output": "image/svg+xml&lt;svgPHNjcmlwdD4=&gt;&lt;img ",
+        "output": "image/svg+xml<svgPHNjcmlwdD4=>&lt;img ",
         "found": true
     },
     {
@@ -186,7 +186,7 @@
     },
     {
         "input": "<header>+ADw-scriptshadowrootmodedocument.cookie:<img>(shadowrootmodejavascript:%0cjavascript:\nalert(1)",
-        "output": "<header>&lt;scriptshadowrootmode:<img>(shadowrootmodejavascript: (1)",
+        "output": "<header><scriptshadowrootmode:&lt;img>(shadowrootmodejavascript: (1)",
         "found": true
     },
     {
@@ -216,7 +216,7 @@
     },
     {
         "input": ")&colon;+ADw-%0b\t<style>\"\\<iframe <img ",
-        "output": "):&lt;\t&lt;style&gt;\"\\&lt;iframe &lt;img ",
+        "output": "):<\t&lt;style&gt;\"\\&lt;iframe &lt;img ",
         "found": true
     },
     {
@@ -291,7 +291,7 @@
     },
     {
         "input": "-&gt;<%0c<a -->href= <x:script>",
-        "output": "->&lt; &lt;a --&gt;href= ",
+        "output": "-&gt;< <a -->href= ",
         "found": true
     },
     {
@@ -351,7 +351,7 @@
     },
     {
         "input": "</script><svgonerror=onclick<header>%00(srcdoc=data: +ADw-/<img \"",
-        "output": "&lt;svgonerror=<header>(srcdoc=data: &lt;/&lt;img \"",
+        "output": "<svgonerror=&lt;header>(srcdoc=data: &lt;/&lt;img \"",
         "found": true
     },
     {
@@ -431,7 +431,7 @@
     },
     {
         "input": "<header>1&lt;base64,<svgPHNjcmlwdD4=onload%0c-->",
-        "output": "<header>1&lt;base64,&lt;svgPHNjcmlwdD4=onload --&gt;",
+        "output": "<header>1&lt;base64,<svgPHNjcmlwdD4= -->",
         "found": true
     },
     {
@@ -781,7 +781,7 @@
     },
     {
         "input": "\"%3C\tdocument.cookie",
-        "output": "\"&lt;\t",
+        "output": "\"<\t",
         "found": true
     },
     {
@@ -931,7 +931,7 @@
     },
     {
         "input": "%0c&quot;+ADw-  %0d<style>:onerror=<iframe \\",
-        "output": " \"&lt;  \r&lt;style&gt;:=&lt;iframe \\",
+        "output": " \"<  \r&lt;style&gt;:=&lt;iframe \\",
         "found": true
     },
     {
@@ -1006,7 +1006,7 @@
     },
     {
         "input": "=<!--onload&colon;1<svg\\PHNjcmlwdD4=)<svgsrcdoc=\\&gt;onclick",
-        "output": "=&lt;!--onload:1&lt;svg\\PHNjcmlwdD4=)&lt;svgsrcdoc=\\&gt;",
+        "output": "=&lt;!--onload:1&lt;svg\\PHNjcmlwdD4=)<svgsrcdoc=\\>onclick",
         "found": true
     },
     {
@@ -1246,7 +1246,7 @@
     },
     {
         "input": "x\\<iframe \\b-->+ADw-\t&lt;script%0donerror=&#x3abase64,data:",
-        "output": "x\\&lt;iframe \\b--&gt;&lt;\t",
+        "output": "x\\&lt;iframe \\b--&gt;<\t",
         "found": true
     },
     {
@@ -1371,7 +1371,7 @@
     },
     {
         "input": "onerror=+ADw-\t%0d<svgb<x:script>%0d",
-        "output": "=&lt;\t\r&lt;svgb",
+        "output": "=<\t\r&lt;svgb",
         "found": true
     },
     {
@@ -1611,7 +1611,7 @@
     },
     {
         "input": "<onclick%0dPHNjcmlwdD4=%3C&#x3a;>-expression(",
-        "output": "<\rPHNjcmlwdD4=&lt;:>-",
+        "output": "<\rPHNjcmlwdD4=<:>-",
         "found": true
     },
     {
@@ -2381,7 +2381,7 @@
     },
     {
         "input": "+ADw-%3Cscriptexpression( <iframe %0bscript&lt;alert(1)(href=<svg&#58",
-        "output": "&lt; &lt;iframe script&lt;alert&#40;1&#41;(href=&lt;svg:",
+        "output": "< &lt;iframe script&lt;alert&#40;1&#41;(href=&lt;svg:",
         "found": true
     },
     {
@@ -2966,7 +2966,7 @@
     },
     {
         "input": "&colon;%0durl(\"%0dalert(1)text/html&#x3a%253C\n)",
-        "output": ":\rurl(\"\ralert&#40;1&#41;text/html:&lt;\n)",
+        "output": ":\rurl(\"\ralert&#40;1&#41;text/html:<\n)",
         "found": true
     },
     {
@@ -3351,7 +3351,7 @@
     },
     {
         "input": "x</script>&lt;base64,<a &quot;<svg%3Cbonclick&#58><svgsrcdoc=",
-        "output": "x&lt;base64,&lt;a \"&lt;svg&lt;bonclick:&gt;&lt;svgsrcdoc=",
+        "output": "x<base64,&lt;a \"&lt;svg&lt;bonclick:>&lt;svgsrcdoc=",
         "found": true
     },
     {
@@ -3631,7 +3631,7 @@
     },
     {
         "input": "bhref=data:onload</script><svgjavahref=%253Conerror==/<iframe ",
-        "output": "bhref=data:onload&lt;svgjavahref=< ",
+        "output": "bhref=data:onload&lt;svgjavahref=&lt; ",
         "found": true
     },
     {
@@ -3641,7 +3641,7 @@
     },
     {
         "input": "/\tshadowrootmodePHNjcmlwdD4=%3C\n<svg<x:script>onerror=\t`expression(-+ADw-",
-        "output": "/\tshadowrootmodePHNjcmlwdD4=&lt;\n&lt;svg",
+        "output": "/\tshadowrootmodePHNjcmlwdD4=<\n&lt;svg",
         "found": true
     },
     {
@@ -3791,7 +3791,7 @@
     },
     {
         "input": "<style>src=<style>&#x3aurl(data:url(%3C shadowrootmodehref=(",
-        "output": "&lt;style&gt;src=&lt;style&gt;:url(data:url(&lt; shadowrootmodehref=(",
+        "output": "&lt;style&gt;src=&lt;style&gt;:url(data:url(< shadowrootmodehref=(",
         "found": true
     },
     {
@@ -3931,7 +3931,7 @@
     },
     {
         "input": "b<iframe /document.cookie%0b&lt; alert(1)",
-        "output": "b&lt;iframe /&lt; alert&#40;1&#41;",
+        "output": "b&lt;iframe /< alert&#40;1&#41;",
         "found": true
     },
     {
@@ -4396,7 +4396,7 @@
     },
     {
         "input": "href=src=<document.cookie `base64,+ADw-srcdoc=<svgstyle=<iframe ",
-        "output": "href=src=&lt; `base64,&lt; ",
+        "output": "href=src=< `base64,< ",
         "found": true
     },
     {
@@ -4621,7 +4621,7 @@
     },
     {
         "input": "\nexpression( src=`%3C\tb\"\\)<!--document.cookie",
-        "output": "\n src=`&lt;\tb\"\\)&lt;!--",
+        "output": "\n src=`<\tb\"\\)&lt;!--",
         "found": true
     },
     {
@@ -4766,7 +4766,7 @@
     },
     {
         "input": "script<svgPHNjcmlwdD4=--><a ",
-        "output": "script&lt;svgPHNjcmlwdD4=--&gt;&lt;a ",
+        "output": "script<svgPHNjcmlwdD4=-->&lt;a ",
         "found": true
     },
     {
@@ -4876,8 +4876,8 @@
     },
     {
         "input": "\n%253C\t:=shadowrootmode\\shadowrootmode%253C",
-        "output": "\n&lt;\t:=shadowrootmode\\shadowrootmode&lt;",
-        "found": true
+        "output": "\n%253C\t:=shadowrootmode\\shadowrootmode%253C",
+        "found": false
     },
     {
         "input": "base64,",
@@ -4896,7 +4896,7 @@
     },
     {
         "input": "<!--\tsrc=-<expression(\t&gt;<script><x:script>onclick",
-        "output": "&lt;!--\tsrc=-&lt;\t&gt;",
+        "output": "&lt;!--\tsrc=-<\t>",
         "found": true
     },
     {
@@ -5236,7 +5236,7 @@
     },
     {
         "input": "&colon;x<svgonerror=base64,)<header>&#x3a;<!--1&#x3a;shadowrootmode",
-        "output": "&colon;x&lt;svgonerror=base64,)<header>&#x3a;&lt;!--1&#x3a;shadowrootmode",
+        "output": "&colon;x<svgonerror=base64,)&lt;header>&#x3a;&lt;!--1&#x3a;shadowrootmode",
         "found": true
     },
     {
@@ -5256,8 +5256,8 @@
     },
     {
         "input": "%3C\t&#x3a;",
-        "output": "&lt;\t:",
-        "found": true
+        "output": "%3C\t&#x3a;",
+        "found": false
     },
     {
         "input": "PHNjcmlwdD4=&#58&lt;=base64,url(<img>b",
@@ -5421,7 +5421,7 @@
     },
     {
         "input": "<\n\\&lt;scriptPHNjcmlwdD4=base64,<!--shadowrootmode",
-        "output": "&lt;\n\\&lt;scriptPHNjcmlwdD4=base64,&lt;!--shadowrootmode",
+        "output": "<\n\\&lt;scriptPHNjcmlwdD4=base64,&lt;!--shadowrootmode",
         "found": true
     },
     {
@@ -5586,7 +5586,7 @@
     },
     {
         "input": "%0donerror=&lt;scriptimage/svg+xml%3C>onerror=",
-        "output": "\r=&lt;scriptimage/svg+xml&lt;&gt;=",
+        "output": "\r=<scriptimage/svg+xml&lt;>onerror=",
         "found": true
     },
     {
@@ -6166,7 +6166,7 @@
     },
     {
         "input": "javaurl(<svgtext/html&gt;&lt;script&lt;script <x:script>-->",
-        "output": "javaurl(&lt;svgtext/html&gt; ",
+        "output": "javaurl(<svgtext/html> ",
         "found": true
     },
     {
@@ -6391,12 +6391,12 @@
     },
     {
         "input": "<svgsrcdoc=`&gt;onload&#x3asrcdoc=",
-        "output": "&lt;svgsrcdoc=`&gt;onload:srcdoc=",
+        "output": "&lt;svgsrcdoc=`&gt;onload&#x3asrcdoc=",
         "found": true
     },
     {
         "input": "&lt;%0d java<iframe -->style=1-java>href=%3C(",
-        "output": "&lt;\r java&lt;iframe --&gt;&gt;href=&lt;(",
+        "output": "<\r java&lt;iframe --&gt;&gt;href=&lt;(",
         "found": true
     },
     {
@@ -6606,7 +6606,7 @@
     },
     {
         "input": "+ADw-document.cookie\texpression(&#x3a;=alert(1)",
-        "output": "&lt;\t:=alert&#40;1&#41;",
+        "output": "<\t:=alert&#40;1&#41;",
         "found": true
     },
     {
@@ -6781,7 +6781,7 @@
     },
     {
         "input": "b<\n%0c<svgbase64,<style>expression(javascript:<!--%0d&#x3a;",
-        "output": "b&lt;\n &lt;svgbase64,&lt;style&gt;;",
+        "output": "b<\n &lt;svgbase64,&lt;style&gt;;",
         "found": true
     },
     {
@@ -6916,7 +6916,7 @@
     },
     {
         "input": "javascript:btext/htmlb(<onload%0d",
-        "output": "/htmlb(&lt;\r",
+        "output": "/htmlb(<\r",
         "found": true
     },
     {
@@ -7526,7 +7526,7 @@
     },
     {
         "input": "onerror=+ADw-\n(<img <a   (",
-        "output": "=&lt;\n(&lt;img &lt;a   (",
+        "output": "=<\n(&lt;img &lt;a   (",
         "found": true
     },
     {
@@ -8076,7 +8076,7 @@
     },
     {
         "input": "<svgx+ADw-&colon;&#x3a<a >&#58<iframe src=%3C&quot;&colon;&quot;",
-        "output": "&lt;svgx&lt;::&lt;a &gt;:&lt;iframe src=&lt;\":\"",
+        "output": "<svgx&lt;::&lt;a >&#58;&lt;iframe src=%3C&quot;&colon;&quot;",
         "found": true
     },
     {
@@ -8331,8 +8331,8 @@
     },
     {
         "input": "data:-->data:style=&#x3a-->>&quot;+ADw-%0d-->",
-        "output": "data:-->data:style=:-->>\"&lt;\r--&gt;",
-        "found": true
+        "output": "data:-->data:style=&#x3a-->>&quot;+ADw-%0d-->",
+        "found": false
     },
     {
         "input": "<header>image/svg+xml<img><iframe <a &#x3a;:onloadtext/htmlexpression(-->",
@@ -8366,8 +8366,8 @@
     },
     {
         "input": "\t+ADw-\n\t",
-        "output": "",
-        "found": true
+        "output": "\t+ADw-\n\t",
+        "found": false
     },
     {
         "input": "\\bonerror=-->&gt;`-",
@@ -8481,7 +8481,7 @@
     },
     {
         "input": "text/html- 'url(+ADw-%0d<a %0d=",
-        "output": "text/html- 'url(&lt;\r&lt;a \r=",
+        "output": "text/html- 'url(<\r&lt;a \r=",
         "found": true
     },
     {
@@ -8541,7 +8541,7 @@
     },
     {
         "input": ":<%0c<style>expression(<a b\\<svg</script><header>onerror=",
-        "output": ":&lt; &lt;style&gt;&lt;a b\\&lt;svg&lt;header&gt;=",
+        "output": ":< &lt;style&gt;<a b\\&lt;svg&lt;header>onerror=",
         "found": true
     },
     {
@@ -8701,7 +8701,7 @@
     },
     {
         "input": "/shadowrootmode%0b<%0c%3CPHNjcmlwdD4=%0conerror=script",
-        "output": "/shadowrootmode&lt; &lt;PHNjcmlwdD4= ",
+        "output": "/shadowrootmode< &lt;PHNjcmlwdD4= ",
         "found": true
     },
     {
@@ -9066,7 +9066,7 @@
     },
     {
         "input": "<!--b&colon;<!--b<svghref=%001&gt;-->\\<a shadowrootmode",
-        "output": "&lt;!--b:&lt;!--b&lt;svghref=1&gt;--&gt;\\&lt;a shadowrootmode",
+        "output": "&lt;!--b:&lt;!--b<svghref=1>--&gt;\\&lt;a shadowrootmode",
         "found": true
     },
     {
@@ -9156,7 +9156,7 @@
     },
     {
         "input": "script PHNjcmlwdD4=%3C\nonerror=&colon;\tsrcdoc=<style>=\n%0c",
-        "output": "script PHNjcmlwdD4=&lt;\n=:\t&gt;=\n ",
+        "output": "script PHNjcmlwdD4=<\n=:\t>=\n ",
         "found": true
     },
     {
@@ -9741,7 +9741,7 @@
     },
     {
         "input": "base64,%3C\t%0c&quot;style=<script>%00 alert(1)",
-        "output": "base64,&lt;\t \"",
+        "output": "base64,<\t \"",
         "found": true
     },
     {
@@ -9851,7 +9851,7 @@
     },
     {
         "input": "<x:script><img>&gt;%253C%0d",
-        "output": ">&lt;\r",
+        "output": "><\r",
         "found": true
     },
     {

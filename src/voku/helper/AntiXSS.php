@@ -3937,7 +3937,11 @@ final class AntiXSS
                 //
                 // INFO: "(*SKIP)" continues behind that ">", a lookahead would scan from every "<![" to the
                 //       next ">" again (quadratic for e.g. "<![<![<![ ... >")
-                '#<!\[[^>]*+>(*SKIP)(*FAIL)|<(?!!--)((?<start>/*\s*)((?<tagName>[\p{L}:]+)(?=[^\p{L}]|$|)|.+)[^\s"\'\p{L}>/=]*[^>]*)(?<closeTag>>)?#iusS', // tags without comments
+                //
+                // INFO: a "<" + whitespace is always text for the HTML tokenizer (only a "<" + ASCII letter, "/",
+                //       "!" or "?" starts markup), so it's no tag here: otherwise e.g. "a < (b)" was encoded and
+                //       reported as XSS, and in "<p>1 < 2</p><b>x</b>" the "<" of every following tag was encoded
+                '#<!\[[^>]*+>(*SKIP)(*FAIL)|<(?![\t\n\f\r ]|!--)((?<start>/*\s*)((?<tagName>[\p{L}:]+)(?=[^\p{L}]|$|)|.+)[^\s"\'\p{L}>/=]*[^>]*)(?<closeTag>>)?#iusS', // tags without comments
                 function ($matches) {
                     if (
                         $this->_do_not_close_html_tags !== []
@@ -4197,6 +4201,13 @@ final class AntiXSS
                 \preg_match('/^[\p{L}\p{N}_.:-]/u', $matches['end']) === 1
             )
         ) {
+            return $fullMatch;
+        }
+
+        // A longer tag name that only starts with an evil tag name is another element (the name ends at whitespace,
+        // "/" or ">"), e.g. "<header class="x">" ("head"), "<metadata id="x">" ("meta") or "<styled-box x>"
+        // ("style"). Only name chars are skipped here, so e.g. "<script/src=...>" or "<script\v...>" are still encoded.
+        if (\preg_match('/^[\p{L}\p{N}_.-]/u', $matches['end']) === 1) {
             return $fullMatch;
         }
 
@@ -4936,6 +4947,9 @@ final class AntiXSS
 
         // check for an array of strings
         if (\is_array($str)) {
+            // also for an empty array: "xss_clean()" did run, so "isXssFound()" returns false and not null
+            $this->_xss_found = false;
+
             foreach ($str as &$value) {
                 /* @phpstan-ignore-next-line | _xss_found is maybe changed via "xss_clean" */
                 if ($this->_xss_found === true) {

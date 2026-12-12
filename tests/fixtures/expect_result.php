@@ -366,7 +366,7 @@ XXX
 --&gt;{}
 *{color:red}&lt;/style&gt;//["\'`--&gt;]]&gt;]&lt;/div&gt;',
   183 => '<div id="135">&lt;?xml-stylesheet type="text/xsl" href="#" ?&gt;
-&lt;stylesheet xmlns="http://www.w3.org/TR/WD-xsl"&gt;
+<stylesheet xmlns="http://www.w3.org/TR/WD-xsl">
 <template match="/">
 &lt;eval&gt;new ActiveXObject(\'htmlfile\').parentWindow.alert&#40;135&#41;&lt;/eval&gt;
 <if expr="new ActiveXObject(\'htmlfile\').parentWindow.alert&#40;2&#41;"></if>
