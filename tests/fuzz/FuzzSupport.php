@@ -385,10 +385,13 @@ final class FuzzSupport
         if ($evilTags === null) {
             $antiXss = new AntiXSS();
             $evilTagsProperty = new \ReflectionProperty(AntiXSS::class, '_evil_html_tags');
-            $evilTagsProperty->setAccessible(true);
-            $evilTags = \array_flip(\array_map('strtolower', $evilTagsProperty->getValue($antiXss)));
             $evilAttributesProperty = new \ReflectionProperty(AntiXSS::class, '_evil_attributes_regex');
-            $evilAttributesProperty->setAccessible(true);
+            // INFO: needed before PHP 8.1, deprecated since PHP 8.5 (the worker throws on every notice)
+            if (\PHP_VERSION_ID < 80100) {
+                $evilTagsProperty->setAccessible(true);
+                $evilAttributesProperty->setAccessible(true);
+            }
+            $evilTags = \array_flip(\array_map('strtolower', $evilTagsProperty->getValue($antiXss)));
             $evilAttributes = \array_flip(\array_map('strtolower', $evilAttributesProperty->getValue($antiXss)));
         }
 
