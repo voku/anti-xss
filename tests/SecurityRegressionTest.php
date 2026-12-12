@@ -541,4 +541,34 @@ final class SecurityRegressionTest extends \PHPUnit\Framework\TestCase
             static::assertSame($expected !== $input, $found, 'testing: ' . $input);
         }
     }
+
+    public function testEntitiesInAnUnquotedValueAreDecodedAlsoNextToAQuotedAttribute()
+    {
+        // "x='y'" in an unquoted value (here in the fragment of the url) was taken for a quoted attribute, and then
+        // no entity of the rest of the tag was decoded, so the encoded "data:" was not found (found by the fuzz test
+        // "FuzzTest"); a browser reads "#x='y'" as a part of the unquoted value
+        foreach (
+            [
+                "<area href=d&#97;ta:text/html;base64,PHNjcmlwdD4=#x='y'>"  => "<area href=PHNjcmlwdD4=#x='y'>",
+                "<area href=d&#97;ta:text/html;base64,PHNjcmlwdD4=#?x='y'>" => "<area href=PHNjcmlwdD4=#?x='y'>",
+                "<b title=x values=&#100;ata:text/html;base64,PHN#x='y'>"   => "<b title=x values=PHN#x='y'>",
+            ] as $input => $expected
+        ) {
+            [$output, $found] = self::clean($input);
+            static::assertSame($expected, $output, 'testing: ' . $input);
+            static::assertTrue($found, 'testing: ' . $input);
+        }
+
+        // the names are not decoded (also not by the browser), and the quoted values are cleaned as before
+        foreach (['<div o&#x6e;x="1" title=&amp;>x</div>', '<p class="x" title=a&amp;b>x</p>'] as $input) {
+            [$output, $found] = self::clean($input);
+            static::assertSame($input, $output, 'testing: ' . $input);
+            static::assertFalse($found, 'testing: ' . $input);
+        }
+
+        // a placeholder from the decoding: the whole tag is decoded (fail closed)
+        [$output, $found] = self::clean('<img src="x" alt="y" title=&#xFDD2;>');
+        static::assertTrue($found);
+        static::assertSame('<img src="x" alt="y">', $output);
+    }
 }

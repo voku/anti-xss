@@ -121,6 +121,12 @@ final class AntiXSS
     private const PLACEHOLDER_GT = "\u{FDD1}";
 
     /**
+     * Placeholder for a quoted attribute, while the rest of a tag is decoded (see "_decode_entity()"), also a
+     * Unicode non-character.
+     */
+    private const PLACEHOLDER_QUOTED_ATTRIBUTE = "\u{FDD2}";
+
+    /**
      * @deprecated will be removed in future versions
      */
     const VOKU_ANTI_XSS_GT = 'voku::anti-xss::gt';
@@ -902,7 +908,7 @@ final class AntiXSS
         ) {
             // INFO: "(?<![\p{L}...])" -> an attribute name only starts at its first char, otherwise every char of a long
             //       name (or unquoted value) is a new start, that reads the rest of it (quadratic runtime without PCRE-JIT)
-            $matchesTmp = $this->_find_quoted_attributes("[?|&]?(?<![\p{L}\d_\-\[\]])[\p{L}\d_\-\[\]]+\s*=\s*([\"'])(?<attr>[^\1]*?)\\1", 'attr', $str);
+            $matchesTmp = $this->_find_quoted_attributes("[?|&]?(?<![\p{L}\d_\-\[\]])[\p{L}\d_\-\[\]]+\s*=\s*([\"'])(?<attr>[^\1]*?)\\1", 'attr', $str, $strMasked, $quotedAttributes);
 
             if ($matchesTmp === null) {
                 // PCRE failed: fail closed (the attributes behind the failure were not collected, so the whole tag is
@@ -910,6 +916,46 @@ final class AntiXSS
                 $this->_xss_found = true;
             } elseif ($matchesTmp !== []) {
                 $needProtection = false;
+
+                // The html entities in the unquoted values of the tag (outside of the quoted attributes) are decoded
+                // once, like the browser does it. Otherwise a match in an unquoted value hid every entity of the tag
+                // from the next rules, e.g. the encoded "data:" in '<area href=d&#97;ta:...#x=\'y\'>' (a browser reads
+                // "#x='y'" as a part of the unquoted value).
+                //
+                // INFO: an unquoted value ends at whitespace or ">" (so a placeholder can be in it), the names are not
+                //       decoded (also not by the browser, e.g. "o&#x6e;click=" is no event handler), the values are not
+                //       url-decoded (also not by the browser), and if the decoding returns another number of
+                //       placeholders (e.g. from "&#xFDD2;"), then the whole tag is decoded (fail closed)
+                if (\strpos($strMasked, '&') !== false) {
+                    $strMasked = (string) \preg_replace_callback(
+                        '/=[\t\n\f\r ]*+\K[^\t\n\f\r >"\'][^\t\n\f\r >]*+/',
+                        function ($matches) {
+                            if (\strpos($matches[0], '&') === false) {
+                                return $matches[0];
+                            }
+
+                            $value = \str_replace(['&lt;', '&gt;'], [self::PLACEHOLDER_LT, self::PLACEHOLDER_GT], $matches[0]);
+                            $value = $this->_entity_decode(\html_entity_decode($value, \ENT_QUOTES | \ENT_HTML5, 'UTF-8'));
+
+                            return \str_replace([self::PLACEHOLDER_LT, self::PLACEHOLDER_GT], ['&lt;', '&gt;'], $value);
+                        },
+                        $strMasked
+                    );
+
+                    $parts = \explode(self::PLACEHOLDER_QUOTED_ATTRIBUTE, $strMasked);
+                    if (\count($parts) !== \count($quotedAttributes) + 1) {
+                        $this->_xss_found = true;
+
+                        $needProtection = true;
+                        $matchesTmp = [];
+                    } else {
+                        $str = $parts[0];
+                        foreach ($quotedAttributes as $i => $quotedAttribute) {
+                            $str .= $quotedAttribute . $parts[$i + 1];
+                        }
+                    }
+                }
+
                 foreach ($matchesTmp as $attr) {
                     if ($attr !== '') {
                         $urlPartClean = $this->_nested_clean($attr);
@@ -2192,17 +2238,23 @@ final class AntiXSS
      *       scanned for every attribute (quadratic runtime for a tag with many different attributes).
      * </p>
      *
-     * @param string     $regex <p>The regex for one attribute, without delimiters.</p>
-     * @param int|string $group <p>The capture group that is returned for every attribute.</p>
-     * @param string     $str
+     * @param string        $regex            <p>The regex for one attribute, without delimiters.</p>
+     * @param int|string    $group            <p>The capture group that is returned for every attribute.</p>
+     * @param string        $str
+     * @param string|null   $strMasked        <p>Returns the string, with "PLACEHOLDER_QUOTED_ATTRIBUTE" for every
+     *                                        found attribute.</p>
+     * @param string[]|null $quotedAttributes <p>Returns every found attribute (the whole match), in order.</p>
      *
      * @return string[]|null
      *                       <p>The capture group by matched string, so that a repeated attribute is returned once,
      *                       or null if PCRE failed.</p>
      *
+     * @phpstan-param-out string $strMasked
+     * @phpstan-param-out list<string> $quotedAttributes
+     *
      * @phpstan-return array<string, string>|null
      */
-    private function _find_quoted_attributes($regex, $group, $str)
+    private function _find_quoted_attributes($regex, $group, $str, &$strMasked = null, &$quotedAttributes = null)
     {
         // INFO: like the old loop, the search ends behind an attribute ("\G") if fewer than two '"' and fewer
         //       than two "'" are left ("(*COMMIT)(*FAIL)": no match, also not from a later start): no quoted
@@ -2212,19 +2264,25 @@ final class AntiXSS
 
         // INFO: only one string per attribute is kept, the match-arrays need ~50x the memory of the input
         $matchesTmp = [];
+        $quotedAttributes = [];
         $result = \preg_replace_callback(
             '#' . $REGEX_NO_QUOTED_VALUE_LEFT . '|' . $regex . '#u',
-            static function ($matches) use (&$matchesTmp, $group) {
+            static function ($matches) use (&$matchesTmp, &$quotedAttributes, $group) {
                 $matchesTmp[$matches[0]] = $matches[$group];
+                $quotedAttributes[] = $matches[0];
 
-                return '';
+                return self::PLACEHOLDER_QUOTED_ATTRIBUTE;
             },
             $str
         );
         if ($result === null) {
             // PCRE failed (e.g. "pcre.backtrack_limit"): this must not be taken for "no more attributes"
+            $strMasked = $str;
+            $quotedAttributes = [];
+
             return null;
         }
+        $strMasked = $result;
 
         return $matchesTmp;
     }
