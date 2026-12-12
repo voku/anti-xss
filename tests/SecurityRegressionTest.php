@@ -427,10 +427,13 @@ final class SecurityRegressionTest extends \PHPUnit\Framework\TestCase
     public function testRemoveNeverAllowedRegexByListOfRegexesOrReplacements()
     {
         // a list of regexes (values) removes these regexes
-        static::assertSame('&lt;!--', (new AntiXSS())->xss_clean('<!--'));
+        //
+        // INFO: "<!-->" is a closed comment, an unclosed "<!--" at the end of the string is always encoded
+        static::assertSame('&lt;!-->', (new AntiXSS())->xss_clean('<!-->'));
         $antiXss = new AntiXSS();
         $antiXss->removeNeverAllowedRegex(['<!--']);
-        static::assertSame('<!--', $antiXss->xss_clean('<!--'));
+        static::assertSame('<!-->', $antiXss->xss_clean('<!-->'));
+        static::assertSame('&lt;!--', $antiXss->xss_clean('<!--'));
 
         // BC: a list of replacements removes all regexes with this replacement
         $antiXss = new AntiXSS();
@@ -516,6 +519,26 @@ final class SecurityRegressionTest extends \PHPUnit\Framework\TestCase
             [$output, $found] = self::clean($input);
             static::assertTrue($found, 'testing: ' . $input);
             self::assertNotContainsCaseSensitive('base64', $output, 'testing: ' . $input);
+        }
+    }
+
+    public function testBogusCommentsThatAreStillOpenAtTheEndAreEncoded()
+    {
+        // "<!", "<?" and "</" + no ASCII letter are bogus comments, that end at the next ">" of the page behind the
+        // string; "&gt;" (or "%3E") is no ">" for the browser, but it was one in the decoded copy (found by the
+        // fuzz test "FuzzTest")
+        foreach (
+            [
+                'a<![x&gt;'  => 'a&lt;![x&gt;',
+                'a<![x%3E'   => 'a&lt;![x%3E',
+                'a</ x&gt;'  => 'a&lt;/ x&gt;',
+                'a</1 &gt;'  => 'a&lt;/1 &gt;',
+                '<![if x]>b' => '<![if x]>b',
+            ] as $input => $expected
+        ) {
+            [$output, $found] = self::clean($input);
+            static::assertSame($expected, $output, 'testing: ' . $input);
+            static::assertSame($expected !== $input, $found, 'testing: ' . $input);
         }
     }
 }

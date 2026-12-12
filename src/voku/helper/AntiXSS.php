@@ -3866,6 +3866,8 @@ final class AntiXSS
      *       Like in "_remove_event_handler_attributes()", the tokenizer starts at *every* "<" or "</" + ASCII letter
      *       (also inside of attribute values, comments, "<xmp>", ...), because what a "<" means depends on markup
      *       that is not parsed here, e.g. an unclosed "<xmp>" in the value that the page prints in front of this one.
+     *       The same for every bogus comment ("<!", "<?" and "</" + no ASCII letter, e.g. "<![x&gt;"), comment and
+     *       CDATA section, that is not closed.
      *
      *       Runtime: a scan stops at a "before attribute name" position that an earlier scan already reached (the
      *       rest of the tag is the same), and a start inside of an already scanned tag name has the same result. If
@@ -3896,11 +3898,61 @@ final class AntiXSS
         $tagNameEnd = -1;
         $tagState = "\1";
         $pos = 0;
+        // the start of the last end of a bogus comment (">"), a comment ("-->", "--!>") and a CDATA section ("]]>")
+        $lastEnds = null;
+
         while (($lt = \strpos($str, '<', $pos)) !== false) {
             $pos = $lt + 1;
 
+            // "markup declaration open", "bogus comment" and "comment" state: "<!", "<?" and "</" + a char that is
+            // no ASCII letter and no ">" (e.g. "<![x", "<?x", "</ x") end at the next ">" (a comment at "-->" or
+            // "--!>", a CDATA section in SVG / MathML at "]]>"). Without it they swallow the start of what the page
+            // prints behind this string, like a tag that is still open. E.g. "<![x&gt;" looked closed for the check
+            // in "_sanitize_naughty_html()", that works on the decoded string.
+            //
+            // INFO: the last end of each kind is enough to decide, if a start is closed (linear runtime)
+            $char = $str[$pos] ?? '';
+            $charNext = $str[$pos + 1] ?? '';
+            if (
+                $char === '!'
+                ||
+                $char === '?'
+                ||
+                (
+                    $char === '/'
+                    &&
+                    $charNext !== '>'
+                    &&
+                    !(($charNext >= 'a' && $charNext <= 'z') || ($charNext >= 'A' && $charNext <= 'Z'))
+                )
+            ) {
+                if ($lastEnds === null) {
+                    $lastEnds = [];
+                    foreach (['>', '-->', '--!>', ']]>'] as $end) {
+                        $lastEnd = \strrpos($str, $end);
+                        $lastEnds[$end] = $lastEnd === false ? -1 : $lastEnd;
+                    }
+                }
+
+                if (\substr($str, $pos, 3) === '!--') {
+                    // INFO: "<!-->" and "<!--->" are closed comments, "<!--!>" and "<!---!>" are not
+                    $closed = $lastEnds['-->'] >= $lt + 2 || $lastEnds['--!>'] >= $lt + 4;
+                } elseif (\substr($str, $pos, 8) === '![CDATA[') {
+                    $closed = $lastEnds[']]>'] >= $lt + 9;
+                } else {
+                    $closed = $lastEnds['>'] > $pos;
+                }
+
+                if (!$closed) {
+                    $result .= \substr($str, $offset, $lt - $offset) . '&lt;';
+                    $offset = $pos;
+                }
+
+                continue;
+            }
+
             // "tag open" and "end tag open state": only "<" or "</" + ASCII letter starts a tag
-            $nameStart = ($str[$pos] ?? '') === '/' ? $pos + 1 : $pos;
+            $nameStart = $char === '/' ? $pos + 1 : $pos;
             $char = $str[$nameStart] ?? '';
             if (!(($char >= 'a' && $char <= 'z') || ($char >= 'A' && $char <= 'Z'))) {
                 continue;
