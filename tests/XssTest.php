@@ -2622,6 +2622,41 @@ nodeValue+outerHTML>/*click me', $str);
         static::assertTrue($antiXss->isXssFound());
     }
 
+    public function testQuotedGreaterThanUsesCurrentAttributeSettingsOnEachCall()
+    {
+        $antiXss = new AntiXSS();
+        $input = '<p title=">" DATA-FOO="1">x</p>';
+
+        static::assertSame($input, $antiXss->xss_clean($input));
+        static::assertFalse($antiXss->isXssFound());
+
+        $antiXss->addEvilAttributes(['data-foo']);
+        static::assertSame('<p title=">" >x</p>', $antiXss->xss_clean($input));
+        static::assertTrue($antiXss->isXssFound());
+
+        $antiXss->removeEvilAttributes(['data-foo']);
+        static::assertSame($input, $antiXss->xss_clean($input));
+        static::assertFalse($antiXss->isXssFound());
+    }
+
+    public function testQuotedGreaterThanInNestedArrayPreservesDetectionAcrossSiblings()
+    {
+        $antiXss = new AntiXSS();
+        $safe = '<p title=">" lang="en">style="position:fixed"</p>';
+        $input = [
+            'content' => ['<p title=">" style=position:fixed;inset:0>x</p>', $safe],
+            'footer'  => $safe,
+        ];
+        $expected = $input;
+        $expected['content'][0] = '<p title=">" >x</p>';
+
+        static::assertSame($expected, $antiXss->xss_clean($input));
+        static::assertTrue($antiXss->isXssFound());
+
+        static::assertSame($expected, $antiXss->xss_clean($expected));
+        static::assertFalse($antiXss->isXssFound());
+    }
+
     /**
      * @return string[]
      */
