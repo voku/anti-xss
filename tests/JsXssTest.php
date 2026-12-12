@@ -166,7 +166,7 @@ final class JsXssTest extends \PHPUnit\Framework\TestCase
 
         static::assertSame('&lt;IMG src=""', (new AntiXSS())->xss_clean('<IMG SRC="javascript:alert(\'XSS\')"'));
 
-        static::assertSame('&lt;iframe src=http://ha.ckers.org/scriptlet.html <', (new AntiXSS())->xss_clean('<iframe src=http://ha.ckers.org/scriptlet.html <'));
+        static::assertSame('&lt;iframe src=http://ha.ckers.org/scriptlet.html &lt;', (new AntiXSS())->xss_clean('<iframe src=http://ha.ckers.org/scriptlet.html <'));
 
         static::assertSame('&lt;iframe src=http://ha.ckers.org/scriptlet.html &gt;', (new AntiXSS())->xss_clean('<iframe src=http://ha.ckers.org/scriptlet.html >'));
 
@@ -218,8 +218,8 @@ final class JsXssTest extends \PHPUnit\Framework\TestCase
         // 这个暂时不知道怎么处理
         //self::assertSame((new AntiXSS())->xss_clean('¼script¾alert(¢XSS¢)¼/script¾'), '');
 
-        static::assertSame('&lt;!--[if gte IE 4]><![endif]--&gt; END', (new AntiXSS())->xss_clean('<!--[if gte IE 4]><SCRIPT>alert(\'XSS\');</SCRIPT><![endif]--> END'));
-        static::assertSame('&lt;!--[if gte IE 4]><![endif]--&gt; END', (new AntiXSS())->xss_clean('<!--[if gte IE 4]><SCRIPT >alert(\'XSS\');</SCRIPT><![endif]--> END'));
+        static::assertSame('&lt;!--[if gte IE 4]>&lt;![endif]--&gt; END', (new AntiXSS())->xss_clean('<!--[if gte IE 4]><SCRIPT>alert(\'XSS\');</SCRIPT><![endif]--> END'));
+        static::assertSame('&lt;!--[if gte IE 4]>&lt;![endif]--&gt; END', (new AntiXSS())->xss_clean('<!--[if gte IE 4]><SCRIPT >alert(\'XSS\');</SCRIPT><![endif]--> END'));
 
         // HTML5新增实体编码 冒号&colon; 换行&NewLine;
         static::assertSame('<a href="(/xss/)">', (new AntiXSS())->xss_clean('<a href="javascript&colon;alert(/xss/)">'));

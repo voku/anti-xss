@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use voku\helper\AntiXSS;
 
+require_once __DIR__ . '/fuzz/FuzzSupport.php';
+
 /**
  * Harmless real-world content must stay unchanged and must not be reported as XSS.
  *
@@ -58,6 +60,20 @@ final class BenignContentRegressionTest extends \PHPUnit\Framework\TestCase
             // before 4.1.50, the event name after the "-" was removed
             'custom data attributes' => ['<div data-onupdate="manual" data-ontext="label" data-onclick="example">Example</div>'],
             'aria attribute'        => ['<div aria-onfocus-hint="x" class="onboarding">x</div>'],
+            // found by the harmless inputs of "FuzzTest": a longer tag name that only starts with an evil tag name
+            // (e.g. "head", "meta", "style", "base") was encoded, if the tag had an attribute or a "/"
+            'html5 header'          => ['<header class="site"><h1>Title</h1></header><header id="x"/>'],
+            'custom elements'       => ['<metadata-list id="m"><styled-text class="x">y</styled-text></metadata-list> <baseline data-x="1">z</baseline> <headline-box a="b">c</headline-box>'],
+            // a "<" + whitespace is text: it was encoded and reported, also the tags behind it were encoded, and then
+            // the zero width joiners (emoji, Indic scripts) were removed and the entities were decoded
+            'less-than as text'     => ['a < (b), if a < b && c, 1 < 2.'],
+            'less-than in html'     => ['<p>1 < 2</p><b>x</b>'],
+            'encoded less-than'     => ["if a &lt; b &amp;&amp; c, x &lt; \u{1F469}\u{200D}\u{1F4BB} or \u{915}\u{94D}\u{200D}\u{937}"],
+            'less-than in value'    => ['<p role="&lt; (see below)">x</p>'],
+            // a ">" in a quoted value ended "<a>" / "<img>" / "<audio>" / "<video>" / "<source>" before, e.g. this
+            // was changed to '<img src="a.png" > b">' and reported
+            'greater-than in img'   => ['<img src="a.png" alt="a > b"> <img src="b.png" alt=\'if (a > 0)\' title="x" />'],
+            'greater-than in link'  => ['<a href="https://example.com/?q=a>b" title="x > y">link</a> <a title=">" href="/p">y</a>'],
         ];
     }
 
@@ -86,6 +102,66 @@ final class BenignContentRegressionTest extends \PHPUnit\Framework\TestCase
             static::assertTrue($antiXss->isXssFound(), $html);
             static::assertFalse(\strpos($output, '<x:') !== false || \strpos($output, '<xhtml:') !== false, $html . ' -> ' . $output);
         }
+    }
+
+    public function testEvilTagsAreStillEncodedNextToTheseRules()
+    {
+        $antiXss = new AntiXSS();
+        foreach (
+            [
+                // the evil tag name itself, with an attribute, "/" or another char than a name char behind it
+                '<script a>alert(1)</script>', '<SCRIPT a>alert(1)</SCRIPT>', '<script/src=//example.com/x.js>',
+                "<script\vsrc=//example.com/x.js>", '<x:script a>alert(1)</x:script>', '<iframe src=//example.com>',
+                '<xml:namespace prefix="t">',
+                // a "<" + whitespace in front of an evil tag
+                '< script>alert(1)</script>', 'a < <script>alert(1)</script>', '< <img src=x onerror=alert(1)>',
+            ] as $html
+        ) {
+            $output = $antiXss->xss_clean($html);
+
+            static::assertTrue($antiXss->isXssFound(), $html);
+            static::assertSame([], \voku\tests\fuzz\FuzzSupport::problems($output), $html . ' -> ' . $output);
+        }
+    }
+
+    public function testAttacksNextToAGreaterThanInAQuotedValueAreRemoved()
+    {
+        foreach (
+            [
+                '<a title="1 > 0" href="javascript:alert(1)">x</a>'                    => '<a title="1 > 0" href="(1)">x</a>',
+                '<img alt="a > b" src="javascript:alert(1)">'                         => '<img alt="a > b" src="(1)">',
+                '<img alt="a > b" onerror="alert(1)" src=x>'                          => '<img alt="a > b" >',
+                '<img src="a.png" alt=\'a > b\' onerror=alert(1) />'                    => '<img src="a.png" alt=\'a > b\' />',
+                '<a href="#" title="<img src=x onerror=alert(1)>">x</a>'              => '<a href="#" title="&lt;img >">x</a>',
+                // a quote only starts a value behind the "=": here the tag ends at the first ">" for the browser, too
+                '<a title=x>y href="javascript:alert(1)">z</a>'                       => '<a >y href="(1)">z</a>',
+                '<a title=x"y>z" href="javascript:alert(1)">z</a>'                    => '<a >z" href="(1)">z</a>',
+                // an attribute name can start with "<": the tag ends behind it
+                '<img <svg=""> src="x">'                                              => '<img svg=""> src="x">',
+            ] as $html => $expected
+        ) {
+            $antiXss = new AntiXSS();
+            $output = $antiXss->xss_clean($html);
+
+            static::assertSame($expected, $output, $html);
+            static::assertSame([], \voku\tests\fuzz\FuzzSupport::problems($output), $html . ' -> ' . $output);
+            if ($html !== '<img <svg=""> src="x">') {
+                static::assertTrue($antiXss->isXssFound(), $html);
+            }
+        }
+    }
+
+    public function testAnEmptyArrayIsNotReported()
+    {
+        $antiXss = new AntiXSS();
+
+        static::assertNull($antiXss->isXssFound());
+        static::assertSame([], $antiXss->xss_clean([]));
+        static::assertFalse($antiXss->isXssFound());
+        static::assertSame(['a' => [], 'b' => 'x'], $antiXss->xss_clean(['a' => [], 'b' => 'x']));
+        static::assertFalse($antiXss->isXssFound());
+        static::assertSame(['<b >x</b>', []], $antiXss->xss_clean(['<b onclick=alert(1)>x</b>', []]));
+        static::assertTrue($antiXss->isXssFound());
     }
 
     public function testIso2022JpEscapeSequencesAreStillReported()

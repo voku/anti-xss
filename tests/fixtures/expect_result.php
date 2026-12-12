@@ -49,7 +49,7 @@ return [
   31 => '<img >',
   32 => '&lt;textarea&gt;@shafigullin&lt;/textarea&gt;&lt;!--&lt;/textarea&gt;<img >--&gt;',
   33 => '<b>&lt;noscript&gt;&lt;!-- &lt;/noscript&gt;<img >&lt;/noscript&gt;',
-  34 => '<b>&lt;noscript&gt;<a >">&lt;/noscript&gt;',
+  34 => '<b>&lt;noscript&gt;<a alt="&lt;/noscript&gt;&lt;img >">&lt;/noscript&gt;',
   35 => '&lt;body&gt;<template><s><template><s><img >@shafigullin</s></template></s></template>',
   36 => '<a href="(1)">@shafigullin<a>',
   37 => '<option>&lt;style&gt;</option>&lt;/select&gt;<b><img >&lt;/style&gt;</option>',
@@ -90,7 +90,7 @@ return [
   63 => '<div id="8">&lt;input  autofocus&gt;&lt;input autofocus&gt;//["\'`-->]]>]</div>',
   64 => '<div id="9"><a >X</a>//["\'`-->]]>]</div>
 
-<div id="10">&lt;video //&gt;&lt;/video&gt;//["\'`-->]]>]</div>',
+<div id="10">&lt;video /&gt;&lt;/video&gt;//["\'`-->]]>]</div>',
   65 => '<div id="11">&lt;svg xmlns="http://www.w3.org/2000/svg"&gt;<g ></g>&lt;/svg&gt;//["\'`-->]]>]</div>',
   66 => '<div id="12">&lt;body &gt;<br><br><br><br><br><br>...<br><br><br><br>&lt;input autofocus&gt;//["\'`-->]]>]</div>',
   67 => '<div id="13"><x repeat="template" repeat-start="999999">0<y repeat="template" repeat-start="999999">1</y></x>//["\'`-->]]>]</div>',
@@ -116,9 +116,9 @@ return [
   87 => '<div id="34">1&lt;vmlframe xmlns=urn:schemas-microsoft-com:vml  src=test.vml#xss&gt;&lt;/vmlframe&gt;//["\'`-->]]>]</div>',
   88 => '<div id="35">1<a ><line xmlns=urn:schemas-microsoft-com:vml  href=(35) strokecolor=white strokeweight=1000px from=0 to=1000 /></a>//["\'`-->]]>]</div>',
   89 => '<div id="36"><a  folder="(36)">XXX</a>//["\'`-->]]>]</div>',
-  90 => '<div id="37">&lt;!--<img >&lt;img ">//["\'`--&gt;]]>]</div>',
-  91 => '<div id="38"><comment><img >&lt;img ">//["\'`-->]]>]</div><div id="39">&lt;!-- up to Opera 11.52, FF 3.6.28 --&gt;',
-  92 => '<![><img >&lt;img ">',
+  90 => '<div id="37">&lt;!--<img src="">//["\'`--&gt;]]>]</div>',
+  91 => '<div id="38"><comment><img src="&lt;/comment>&lt;img ">//["\'`-->]]>]</div><div id="39">&lt;!-- up to Opera 11.52, FF 3.6.28 --&gt;',
+  92 => '<![><img src="">',
   93 => '&lt;!-- IE9+, FF4+, Opera 11.60+, Safari 4.0.4+, GC7+  --&gt;
 &lt;svg&gt;&lt;![CDATA[><image >&lt;/svg&gt;//["\'`-->]]>]</div>',
   94 => '<div id="40">&lt;style&gt;<img src="&lt;/style&gt;&lt;img ">//["\'`-->]]>]</div>',
@@ -152,7 +152,7 @@ return [
   115 => '<div id="59"><div id="div1">&lt;input value="``=alert&#40;59&#41;"&gt;</div> <div id="div2"></div>//["\'`-->]]>]</div>',
   116 => '<div id="60"><div >XXX</div>//["\'`-->]]>]</div>',
   117 => '<div id="62">&lt;!-- IE 6-8 --&gt;
-<x \'="foo"><x foo=\'><img >
+<x \'="foo">&lt;x foo=\'><img >
 &lt;!-- IE 6-9 --&gt;
 &lt;! \'="foo"&gt;&lt;x foo=\'&gt;&lt;img \'&gt;
 &lt;? \'="foo"&gt;&lt;x foo=\'&gt;&lt;img \'&gt;//["\'`--&gt;]]&gt;]&lt;/div&gt;',
@@ -243,7 +243,7 @@ PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjxzY3JpcHQ+YWxlcnQoMSk8L3Nj
 *{background:url(xx //**/' . "\r" . 'ed/*)} /* IE 6-7 Standards mode */
 
 &lt;/style&gt;//["\'`--&gt;]]>]</div>',
-  151 => '<div id="100"><img[>//["\'`-->]]>]</div>',
+  151 => '<div id="100"><img[a][b]src=x[d][c]=[e]"alert&#40;100&#41;">//["\'`-->]]>]</div>',
   152 => '<div id="101"><a href="">XXX</a>//["\'`-->]]>]</div>',
   153 => '<div id="102"><img src="x` `">//["\'`-->]]>]</div>',
   154 => '<div id="103">//["\'`-->]]>]</div><div id="104">&lt;svg xmlns="http://www.w3.org/2000/svg" id="foo"&gt;
@@ -256,10 +256,10 @@ PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjxzY3JpcHQ+YWxlcnQoMSk8L3Nj
   156 => '<div id="106"><img >//["\'`-->]]>]</div>',
   157 => '<div id="107">&lt;title &gt;&lt;/title&gt;&lt;title title=&gt;&lt;/title&gt;//["\'`-->]]>]</div>',
   158 => '<div id="108">&lt;!-- IE 5-8 standards mode --&gt;
-<a ></a><img ><img ></a>">
+<a ></a><img alt="`><img ></a>">
 &lt;!-- IE 5-9 standards mode --&gt;
-&lt;!a foo=x=`y&gt;&lt;img &gt;&lt;img "&gt;
-&lt;?a foo=x=`y&gt;&lt;img &gt;&lt;img "&gt;//["\'`--&gt;]]&gt;]&lt;/div&gt;',
+&lt;!a foo=x=`y&gt;&lt;img alt="`&gt;&lt;img "&gt;
+&lt;?a foo=x=`y&gt;&lt;img alt="`&gt;&lt;img "&gt;//["\'`--&gt;]]&gt;]&lt;/div&gt;',
   159 => '<div id="109">&lt;svg xmlns="http://www.w3.org/2000/svg"&gt;
 <a id="x"><rect fill="white" width="1000" height="1000"/></a>
 <rect  fill="white" />
@@ -353,7 +353,7 @@ Same effect with
   182 => '<div id="134"><xmp>
 &lt;%
 &lt;/xmp&gt;
-&lt;img &gt;&lt;/xmp&gt;&lt;img \'&gt;
+&lt;img alt=\'%&gt;&lt;/xmp&gt;&lt;img \'&gt;
 
  %&gt;/
 alert&#40;2&#41;
@@ -366,7 +366,7 @@ XXX
 --&gt;{}
 *{color:red}&lt;/style&gt;//["\'`--&gt;]]&gt;]&lt;/div&gt;',
   183 => '<div id="135">&lt;?xml-stylesheet type="text/xsl" href="#" ?&gt;
-&lt;stylesheet xmlns="http://www.w3.org/TR/WD-xsl"&gt;
+<stylesheet xmlns="http://www.w3.org/TR/WD-xsl">
 <template match="/">
 &lt;eval&gt;new ActiveXObject(\'htmlfile\').parentWindow.alert&#40;135&#41;&lt;/eval&gt;
 <if expr="new ActiveXObject(\'htmlfile\').parentWindow.alert&#40;2&#41;"></if>

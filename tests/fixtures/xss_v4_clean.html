@@ -36,15 +36,15 @@ Clicky
 
 &lt;!-- some tokenization corner cases --&gt;
 
-< notatag&lt;atag/>
+< notatag<atag/>
 
 </ notatag> t</redundantlyclosed/>
 
 <messyattributes a=b=c d="e"f=g h =i j= k l = m checked n="o"/>
 
-&lt; &lt; &lt; all in one text block &gt; &gt; &gt;
+< < < all in one text block > > >
 
-&lt;xmp&gt;Make sure that &lt;!-- comments don't obscure the xmp close&lt;/xmp&gt;
+<xmp>Make sure that &lt;!-- comments don't obscure the xmp close</xmp>
 
 &lt;% # some php code here
 write("&lt;pre&gt;$horriblySyntacticConstruct1&lt;/pre&gt;\n\n");
