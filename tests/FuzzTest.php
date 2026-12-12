@@ -15,6 +15,9 @@ require_once __DIR__ . '/fuzz/FuzzSupport.php';
  * - fail closed: the same, if PCRE fails ("pcre.jit=0" and a small "pcre.backtrack_limit")
  * - CPU DoS: random inputs with a repeated or nested part need linear time
  * - memory DoS: they need linear memory
+ * - false positives: random harmless html, text and arrays (multilingual, emoji, entities, words like "script" or
+ *   "onboarding") are returned unchanged and not reported, also by an instance that cleaned an XSS input before,
+ *   and an XSS item in an array changes only that item, see "FuzzSupport::checkHarmlessInputs()"
  *
  * The tests are deterministic (a fixed seed per test). For a longer or another run:
  *
@@ -85,6 +88,14 @@ final class FuzzTest extends \PHPUnit\Framework\TestCase
     {
         $seed = self::seed(20261212);
         $failures = FuzzSupport::checkRandomInputs($seed, 1500 * self::runs());
+
+        static::assertSame([], $failures, self::failureMessage($seed, $failures));
+    }
+
+    public function testRandomHarmlessInputsAreUnchangedAndNotReported()
+    {
+        $seed = self::seed(20261216);
+        $failures = FuzzSupport::checkHarmlessInputs($seed, 600 * self::runs());
 
         static::assertSame([], $failures, self::failureMessage($seed, $failures));
     }
@@ -226,13 +237,26 @@ final class FuzzTest extends \PHPUnit\Framework\TestCase
     }
 
     /**
-     * @param string $str
+     * @param mixed $value
      *
-     * @return string <p>a double-quoted PHP string, also for control chars and invalid UTF-8</p>
+     * @return string <p>PHP code for the value: a double-quoted string, also for control chars and invalid UTF-8</p>
      */
-    private static function export($str)
+    private static function export($value)
     {
-        return '"' . \addcslashes($str, "\0..\37\"\\\$\177..\377") . '"';
+        if (\is_array($value)) {
+            $items = [];
+            foreach ($value as $key => $item) {
+                $items[] = self::export($key) . ' => ' . self::export($item);
+            }
+
+            return '[' . \implode(', ', $items) . ']';
+        }
+
+        if (!\is_string($value)) {
+            return \var_export($value, true);
+        }
+
+        return '"' . \addcslashes($value, "\0..\37\"\\\$\177..\377") . '"';
     }
 
     /**
