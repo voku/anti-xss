@@ -355,6 +355,8 @@ final class PcreFailureTest extends \PHPUnit\Framework\TestCase
     {
         $antiXss = new AntiXSS();
         $output = (string) self::invokeWithFailingPcre($antiXss, '_failClosedVendorCall', [[UTF8::class, 'rawurldecode'], '%u003Cscript%u003E']);
+        // never erased: a failure returns the input (neutralized), not ""
+        static::assertNotSame('', $output);
         static::assertTrue(\strpos($output, '%u') === false || $antiXss->isXssFound() === true, $output);
 
         // without a PCRE failure, it is decoded
