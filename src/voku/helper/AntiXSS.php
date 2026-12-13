@@ -125,7 +125,7 @@ final class AntiXSS
      * INFO: They must not be longer than "&lt;" / "&gt;": the decoding works on several copies of the string, so
      *       with the old 18-byte placeholders ("voku::anti-xss::lt") a tag with many "<" needed ~66x its size
      *       (2 MB exceeded a "memory_limit" of 128M). These are Unicode non-characters, which are removed from
-     *       the input (see "_remove_invisible_characters()") and which the decoding does not change.
+     *       the input (see "UTF8::remove_invisible_characters()" in "_do()") and which the decoding does not change.
      */
     private const PLACEHOLDER_LT = "\u{FDD0}";
 
@@ -993,7 +993,7 @@ final class AntiXSS
                             }
 
                             $urlPartClean = \str_replace(['&lt;', '&gt;'], [self::PLACEHOLDER_LT, self::PLACEHOLDER_GT], $urlPartClean);
-                            $urlPartClean = $this->_rawurldecode($urlPartClean);
+                            $urlPartClean = $this->_failClosedVendorCall([UTF8::class, 'rawurldecode'], $urlPartClean);
                             $urlPartClean = \str_replace([self::PLACEHOLDER_LT, self::PLACEHOLDER_GT], ['&lt;', '&gt;'], $urlPartClean);
 
                             $str = \str_ireplace($attr, $urlPartClean, $str);
@@ -1005,7 +1005,7 @@ final class AntiXSS
 
         if ($needProtection) {
             $str = \str_replace(['&lt;', '&gt;'], [self::PLACEHOLDER_LT, self::PLACEHOLDER_GT], $str);
-            $str = $this->_entity_decode($this->_rawurldecode($str));
+            $str = $this->_entity_decode($this->_failClosedVendorCall([UTF8::class, 'rawurldecode'], $str));
             $str = \str_replace([self::PLACEHOLDER_LT, self::PLACEHOLDER_GT], ['&lt;', '&gt;'], $str);
         }
 
@@ -1093,7 +1093,7 @@ final class AntiXSS
             }
         }
 
-        return $this->_rawurldecode($str);
+        return $this->_failClosedVendorCall([UTF8::class, 'rawurldecode'], $str);
     }
 
     /**
@@ -1284,7 +1284,7 @@ final class AntiXSS
         }
 
         // remove the BOM from UTF-8 / UTF-16 / UTF-32 strings
-        $str = $this->_remove_bom($str);
+        $str = UTF8::remove_bom($str);
 
         // check an evil tag with a non-ASCII XML namespace prefix as "<x:...>": on XHTML pages nearly every non-ASCII
         // char is allowed in a prefix, but the rules below only know letters and numbers, and the next steps remove
@@ -1303,36 +1303,19 @@ final class AntiXSS
             $str = $tmp ?? $this->_failClosedNeutralize($str);
         }
 
-        // INFO: without "ext-mbstring" the next step also deletes the raw control characters (via "UTF8::clean()"),
-        //       so it has to run after the termination of the references above, and "form feed" (whitespace in HTML) + "vertical tab" are
-        //       replaced before it, like "UTF8::remove_invisible_characters()" does it below, otherwise e.g.
-        //       "<img\fsrc=x\fonerror=foo()>" would become "<imgsrc=xonerror=foo()>" here
-        $str = \str_replace(["\x0D\x0C", "\x0C", "\x0B"], ["\n", "\n", "\t"], $str);
-
         // replace the diamond question mark (�) and invalid-UTF8 chars
-        //
-        // INFO: without "ext-mbstring" the vendor method uses PCRE ("UTF8::clean()"), so it must fail closed, too
-        //
-        // INFO: with "ext-mbstring" the vendor method returns valid UTF-8 without U+FFFD as it is, but as a new
-        //       string ("mb_convert_encoding()"): that was a copy of the whole string at every pass and nesting
-        //       level, while the caller still holds the old one (see "FuzzTest::testRandomInputsNeedLinearMemory()")
-        if (
-            !\extension_loaded('mbstring')
-            ||
-            \strpos($str, "\xEF\xBF\xBD") !== false
-            ||
-            \preg_match('//u', $str) !== 1
-        ) {
-            $str = $this->_failClosedVendorCall(
-                static function ($str) {
-                    return UTF8::replace_diamond_question_mark($str, '');
-                },
-                $str
-            );
-        }
+        $str = UTF8::replace_diamond_question_mark($str, '');
 
         // remove invisible characters (also url-encoded ones like "%00")
-        $str = $this->_remove_invisible_characters($str);
+        //
+        // INFO: also the ones that a removal forms (e.g. "%0%000"), a form feed (whitespace in HTML) becomes a "\n" /
+        //       "%0C" a space and a vertical tab a "\t", so that e.g. "<img\fsrc=x\fonerror=foo()>" keeps its attributes
+        $str = $this->_failClosedVendorCall(
+            static function ($str) {
+                return UTF8::remove_invisible_characters($str, true, '', false);
+            },
+            $str
+        );
 
         // decode UTF-7 characters
         $str = $this->_repack_utf7($str);
@@ -1397,145 +1380,6 @@ final class AntiXSS
             $this->_xss_found = !($str_backup === $str);
         }
         
-        return $str;
-    }
-
-    /**
-     * Remove the BOM from UTF-8 / UTF-16 / UTF-32 strings, like "UTF8::remove_bom($str)", but repeated until there
-     * is no BOM at the start of the string anymore, in linear time.
-     *
-     * <p>
-     * <br />
-     * INFO: The vendor method removes every kind of BOM only once per call, so that a run of e.g. "ï»¿" (the UTF-8
-     *       BOM read as "WINDOWS-1252", no other step removes these chars) needed one (full) pass of "xss_clean()"
-     *       per BOM, and again one per BOM in every nested clean of an attribute value. Here the same list is
-     *       used in the same order, but only an offset is moved (no PCRE, the string is copied once).
-     * </p>
-     *
-     * @param string $str
-     *
-     * @return string
-     */
-    private function _remove_bom($str)
-    {
-        // INFO: the list of "UTF8::remove_bom()" (it's private there)
-        static $BOMS = [
-            "\xEF\xBB\xBF", // UTF-8 BOM
-            "\xC3\xAF\xC2\xBB\xC2\xBF", // UTF-8 BOM as "WINDOWS-1252"
-            "\x00\x00\xFE\xFF", // UTF-32 (BE) BOM
-            "  \xC3\xBE\xC3\xBF", // UTF-32 (BE) BOM as "WINDOWS-1252"
-            "\xFF\xFE\x00\x00", // UTF-32 (LE) BOM
-            "\xC3\xBF\xC3\xBE  ", // UTF-32 (LE) BOM as "WINDOWS-1252"
-            "\xFE\xFF", // UTF-16 (BE) BOM
-            "\xC3\xBE\xC3\xBF", // UTF-16 (BE) BOM as "WINDOWS-1252"
-            "\xFF\xFE", // UTF-16 (LE) BOM
-            "\xC3\xBF\xC3\xBE", // UTF-16 (LE) BOM as "WINDOWS-1252"
-        ];
-
-        $length = \strlen($str);
-        $offset = 0;
-        do {
-            $offsetBefore = $offset;
-
-            foreach ($BOMS as $bom) {
-                $bomLength = \strlen($bom);
-                if (
-                    $offset + $bomLength <= $length
-                    &&
-                    \substr_compare($str, $bom, $offset, $bomLength) === 0
-                ) {
-                    $offset += $bomLength;
-                }
-            }
-        } while ($offset !== $offsetBefore);
-
-        if ($offset === 0) {
-            return $str;
-        }
-
-        return (string) \substr($str, $offset);
-    }
-
-    /**
-     * Remove invisible characters, also url-encoded control characters ("%00" - "%1F", except "%09", "%0A" and
-     * "%0D"), like "UTF8::remove_invisible_characters($str, true, '', false)", but in linear time.
-     *
-     * <p>
-     * <br />
-     * INFO: The vendor method repeats its regex until nothing changes, so that nested escapes like
-     *       "%0%0%000" needed one (full) regex pass per level (quadratic runtime). Here the url-encoded
-     *       control characters are removed via a stack, which also removes escapes that are only formed
-     *       by removing an inner one. "%0C" (form feed) is HTML whitespace, so it's replaced by a space.
-     * </p>
-     *
-     * @param string $str
-     *
-     * @return string
-     */
-    private function _remove_invisible_characters($str)
-    {
-        $iterations = 0;
-        do {
-            $this->_guardAgainstNonConvergingLoop($iterations, __METHOD__);
-            $strBefore = $str;
-
-            // raw control characters etc. (without the url-encoded ones)
-            $str = $this->_failClosedVendorCall(
-                static function ($str) {
-                    return UTF8::remove_invisible_characters($str, false, '', false);
-                },
-                $str
-            );
-
-            if (\strpos($str, '%') === false) {
-                break;
-            }
-
-            if (\preg_match('/%[01]/', $str) === 0) {
-                break;
-            }
-
-            // INFO: a pre-allocated string is used as stack (one byte per char), to keep the memory usage low
-            $length = \strlen($str);
-            $stack = \str_repeat(' ', $length);
-            $stackSize = 0;
-            for ($i = 0; $i < $length; ++$i) {
-                $stack[$stackSize] = $str[$i];
-                ++$stackSize;
-
-                if (
-                    $stackSize >= 3
-                    &&
-                    $stack[$stackSize - 3] === '%'
-                ) {
-                    $first = $stack[$stackSize - 2];
-                    $second = $stack[$stackSize - 1];
-                    if (
-                        (
-                            $first === '0'
-                            &&
-                            \strpos('012345678bcefBCEF', $second) !== false
-                        )
-                        ||
-                        (
-                            $first === '1'
-                            &&
-                            \strpos('0123456789abcdefABCDEF', $second) !== false
-                        )
-                    ) {
-                        $stackSize -= 3;
-
-                        if ($first === '0' && ($second === 'c' || $second === 'C')) {
-                            $stack[$stackSize] = ' ';
-                            ++$stackSize;
-                        }
-                    }
-                }
-            }
-
-            $str = (string) \substr($stack, 0, $stackSize);
-        } while ($strBefore !== $str);
-
         return $str;
     }
 
@@ -2955,51 +2799,12 @@ final class AntiXSS
     }
 
     /**
-     * "UTF8::rawurldecode()", but the "%uXXXX" escapes are decoded here (without PCRE) and PCRE failures in the
-     * vendor method fail closed (see "_failClosedVendorCall()").
-     *
-     * <p>
-     * <br />
-     * INFO: The vendor method decodes "%uXXXX" only, if its "preg_match()" succeeds; if that fails, a later
-     *       successful PCRE call resets "preg_last_error()", so the failure was not visible and "%u003C" (= "<")
-     *       stayed encoded. Here they are replaced like in "UTF8::urldecode_unicode_helper()"
-     *       ('/%u([0-9a-fA-F]{3,4})/' -> '&#x\\1;'), so the vendor method has nothing left to skip.
-     * </p>
-     *
-     * @param string $str
-     *
-     * @return string
-     */
-    private function _rawurldecode($str)
-    {
-        if (\strpos($str, '%u') !== false) {
-            $result = '';
-            $offset = 0;
-            while (($pos = \strpos($str, '%u', $offset)) !== false) {
-                $hexLength = \strspn($str, '0123456789abcdefABCDEF', $pos + 2, 4);
-                if ($hexLength < 3) {
-                    $result .= \substr($str, $offset, $pos + 2 - $offset);
-                    $offset = $pos + 2;
-
-                    continue;
-                }
-
-                $result .= \substr($str, $offset, $pos - $offset) . '&#x' . \substr($str, $pos + 2, $hexLength) . ';';
-                $offset = $pos + 2 + $hexLength;
-            }
-            $str = $result . \substr($str, $offset);
-        }
-
-        return $this->_failClosedVendorCall([UTF8::class, 'rawurldecode'], $str);
-    }
-
-    /**
      * Call a "portable-utf8" method, that uses PCRE internally, and fail closed, if PCRE failed in there.
      *
      * <p>
      * <br />
-     * INFO: These methods cast a failed "preg_replace()" to "" ("(string) preg_replace()"), so that the string was
-     *       erased before the backup in "_do()" and "xss_clean()" returned the original, unchecked input.
+     * INFO: If PCRE fails in there (e.g. "pcre.backtrack_limit"), these methods return their input unchanged and
+     *       "preg_last_error()" reports the failure; the input is then neutralized (it was not cleaned or decoded).
      * </p>
      *
      * @param callable $call <p>callable(string): string</p>
@@ -3015,12 +2820,7 @@ final class AntiXSS
 
         $result = (string) $call($str);
 
-        if (
-            \preg_last_error() !== \PREG_NO_ERROR
-            ||
-            // printable ASCII chars are never removed or decoded into nothing, so "" means, that PCRE failed
-            ($result === '' && \strcspn($str, self::PRINTABLE_ASCII_CHARS) < \strlen($str))
-        ) {
+        if (\preg_last_error() !== \PREG_NO_ERROR) {
             return $this->_failClosedNeutralize($str);
         }
 
@@ -3685,13 +3485,7 @@ final class AntiXSS
         // INFO: the regexes of "_remove_evil_attributes()" need valid UTF-8, so invalid bytes are replaced by U+FFFD
         //       for them (like the browser does it, no byte is removed), but the original bytes are kept, if
         //       nothing was found
-        $strValid = $str;
-        if (\preg_match('//u', $str) !== 1) {
-            $strValid = \htmlspecialchars_decode(
-                \htmlspecialchars($str, \ENT_NOQUOTES | \ENT_SUBSTITUTE | \ENT_HTML401, 'UTF-8', true),
-                \ENT_NOQUOTES | \ENT_HTML401
-            );
-        }
+        $strValid = UTF8::replace_invalid_utf8($str);
         $strTmp = $this->_remove_evil_attributes($strValid);
 
         return $strTmp === $strValid ? $str : $strTmp;

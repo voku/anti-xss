@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use voku\helper\AntiXSS;
+use voku\helper\UTF8;
 
 /**
  * "xss_clean()" must fail closed, if PCRE fails (e.g. "pcre.backtrack_limit" exhausted, also with "pcre.jit"
@@ -344,23 +345,24 @@ final class PcreFailureTest extends \PHPUnit\Framework\TestCase
     }
 
     /**
-     * "%uXXXX" is decoded without PCRE (the vendor method skipped it, if its "preg_match()" failed, and a later
-     * successful PCRE call hid the failure).
+     * "%uXXXX" is decoded, or the PCRE failure is reported ("UTF8::rawurldecode()" of portable-utf8 < 7.0 skipped
+     * it, if its "preg_match()" failed, and a later successful PCRE call hid the failure, so that "%u003C" stayed
+     * encoded without a report).
      *
      * @return void
      */
     public function testRawurldecodeDoesNotSkipUnicodeEscapesIfPcreFails()
     {
         $antiXss = new AntiXSS();
-        $rawurldecode = self::method('_rawurldecode');
+        $output = (string) self::invokeWithFailingPcre($antiXss, '_failClosedVendorCall', [[UTF8::class, 'rawurldecode'], '%u003Cscript%u003E']);
+        // never erased: a failure returns the input (neutralized), not ""
+        static::assertNotSame('', $output);
+        static::assertTrue(\strpos($output, '%u') === false || $antiXss->isXssFound() === true, $output);
 
-        foreach (['%u003C' => '<', '%u03C' => '<', '%u3C' => '%u3C', 'a%u00e4b' => "a\u{e4}b", '%u12' => '%u12', '%uZZZZ' => '%uZZZZ', '%%u003C' => '%<'] as $input => $expected) {
-            static::assertSame($expected, $rawurldecode->invoke($antiXss, $input), $input);
-            static::assertSame(\voku\helper\UTF8::rawurldecode($input), $rawurldecode->invoke($antiXss, $input), $input);
-        }
-
-        $output = (string) self::invokeWithFailingPcre(new AntiXSS(), '_rawurldecode', ['%u003Cscript%u003E']);
-        static::assertFalse(\strpos($output, '%u') !== false, $output);
+        // without a PCRE failure, it is decoded
+        $antiXss = new AntiXSS();
+        static::assertSame('<script>', self::method('_failClosedVendorCall')->invoke($antiXss, [UTF8::class, 'rawurldecode'], '%u003Cscript%u003E'));
+        static::assertNull($antiXss->isXssFound());
     }
 
     public function testNeutralizeFallback()
@@ -413,17 +415,11 @@ final class PcreFailureTest extends \PHPUnit\Framework\TestCase
         static::assertSame('A', $vendorCall->invoke($antiXss, 'strtoupper', 'a'));
         static::assertNull($antiXss->isXssFound());
 
-        // "" is a valid result for invisible chars only
+        // "" is a result like any other (the vendor methods return their input, if PCRE fails)
         static::assertSame('', $vendorCall->invoke($antiXss, static function () {
             return '';
-        }, "\x00\x01"));
-        static::assertNull($antiXss->isXssFound());
-
-        // "" for printable input: PCRE failed in the vendor code ("(string) preg_replace()")
-        static::assertSame('&lt;b&gt;', $vendorCall->invoke($antiXss, static function () {
-            return '';
         }, '<b>'));
-        static::assertTrue($antiXss->isXssFound());
+        static::assertNull($antiXss->isXssFound());
 
         // a PCRE error in the vendor code, also if its result looks fine (here: invalid UTF-8 with "/u")
         $antiXss = new AntiXSS();

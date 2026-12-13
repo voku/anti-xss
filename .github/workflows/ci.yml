@@ -158,10 +158,13 @@ jobs:
       - name: Run governed PR dogfood to close
         run: |
           cat > .agent-loop/tasks/ANTIXSS-209.md <<'EOF'
-          # ANTIXSS-209: Dogfood the agent-loop 0.20.x consumer workflow
+          # ANTIXSS-209: Dogfood the agent-loop 0.21.x consumer workflow
 
           Validate the repository-local agent-loop upgrade and the imported ANTIXSS-1 workflow state without changing anti-xss runtime behavior.
           EOF
+
+          # agent-loop >= 0.21 enters only a task that has a card on the agent-kanban board
+          tools/agent-loop/vendor/bin/agent-loop board card create ANTIXSS-209 --title="Dogfood the agent-loop consumer workflow"
 
           tools/agent-loop/vendor/bin/agent-loop workflow plan ANTIXSS-209 \
             --by ci \
@@ -169,14 +172,14 @@ jobs:
             --file .github/workflows/ci.yml \
             --scope tools/agent-loop/composer.json \
             --scope .github/workflows/ci.yml \
-            --goal "Validate PR #209 with the released agent-loop 0.20.x consumer workflow." \
+            --goal "Validate PR #209 with the released agent-loop 0.21.x consumer workflow." \
             --non-goal "Do not change anti-xss runtime behavior." \
             --validation "php vendor/bin/phpunit -c phpunit.xml --no-coverage tests/PayloadsAllTheThingsTest.php" \
             --validation "php vendor/bin/phpunit -c phpunit.xml --no-coverage" \
             --validation "composer check-platform-reqs --working-dir=tools/agent-loop" \
             --validation "tools/agent-loop/vendor/bin/agent-loop verify --task-id=ANTIXSS-1" \
             --acceptance "The focused payload regression and full PHPUnit suite both pass." \
-            --acceptance "The isolated tool project resolves an allowed agent-loop 0.20.x release and satisfies its platform requirements." \
+            --acceptance "The isolated tool project resolves an allowed agent-loop 0.21.x release and satisfies its platform requirements." \
             --acceptance "The imported ANTIXSS-1 state passes task-scoped agent-loop verification."
 
           tools/agent-loop/vendor/bin/agent-loop workflow approve ANTIXSS-209 --revision 1 --by ci
