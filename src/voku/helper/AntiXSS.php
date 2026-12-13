@@ -3950,7 +3950,7 @@ final class AntiXSS
             $found = \preg_replace_callback(
                 $regex,
                 static function ($matches) use ($removeMatch) {
-                    $value = \end($matches);
+                    $value = $matches[\count($matches) - 1];
                     $removeMatch($matches[0][1], \strlen($matches[0][0]) + \strlen($value[0]));
 
                     return '';
@@ -3972,7 +3972,7 @@ final class AntiXSS
                 return null;
             }
 
-            $values = \end($matches);
+            $values = $matches[\count($matches) - 1];
             foreach ($matches[0] as $i => $match) {
                 $removeMatch($match[1], \strlen($match[0]) + \strlen($values[$i][0]));
             }
