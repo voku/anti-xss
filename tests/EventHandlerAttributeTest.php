@@ -93,7 +93,7 @@ final class EventHandlerAttributeTest extends \PHPUnit\Framework\TestCase
             'webkit force touch event'      => ['<div onwebkitmouseforcedown="alert(1)">x</div>', '<div >x</div>', true],
             'future event'                  => ['<div onfutureevent="alert(1)">x</div>', '<div >x</div>', true],
             'future event, uppercase'       => ['<DIV ONFUTUREEVENT=1>x</DIV>', '<DIV >x</DIV>', true],
-            'unknown event after ">" value' => ['<x 1=">" onxxx=1 (text outside tag)', '<x 1=">"  (text outside tag)', true],
+            'unknown event after ">" value' => ['<x 1=">" onxxx=1 (text outside tag)', '&lt;x 1=">"  (text outside tag)', true],
             'other attributes are kept'     => ['<div class="keep" onfoo = "1" id=keep>x</div>', '<div class="keep"  id=keep>x</div>', true],
             'single-quoted value'           => ['<div onfoo=\'1\' class=keep>x</div>', '<div  class=keep>x</div>', true],
             'no whitespace after a value'   => ['<a href="#"onfoo=1>x</a>', '<a href="#">x</a>', true],
@@ -303,7 +303,7 @@ final class EventHandlerAttributeTest extends \PHPUnit\Framework\TestCase
         $antiXss = new AntiXSS();
 
         $cases = [
-            // first char of the tag name: ASCII letters only, also the boundaries "A", "Z", "a", "z"
+            // first char of the tag name: ASCII letters, also the boundaries "A", "Z", "a", "z"
             '<A onfoo=1>'                  => '<A >',
             '<Z onfoo=1>'                  => '<Z >',
             '<a onfoo=1>'                  => '<a >',
@@ -312,6 +312,18 @@ final class EventHandlerAttributeTest extends \PHPUnit\Framework\TestCase
             '<[ onfoo=1>'                  => '<[ onfoo=1>',
             '<{ onfoo=1>'                  => '<{ onfoo=1>',
             '<1 onfoo=1>'                  => '<1 onfoo=1>',
+            // ... and the other name start chars of XML (XHTML pages): ":", "_" and non-ASCII, also the boundaries
+            '<: onfoo=1>'                  => '<: >',
+            '<_ onfoo=1>'                  => '<_ >',
+            "<\x80 onfoo=1>"               => "<\x80 >",
+            '<é:p onfoo=1>'                => '<é:p >',
+            '<日本 onfoo=1>'                 => '<日本 >',
+            '<9 onfoo=1>'                  => '<9 onfoo=1>',
+            '<; onfoo=1>'                  => '<; onfoo=1>',
+            '<^ onfoo=1>'                  => '<^ onfoo=1>',
+            '<` onfoo=1>'                  => '<` onfoo=1>',
+            "<\x7F onfoo=1>"               => "<\x7F onfoo=1>",
+            '<é<é onfoo=1>'                => '<é<é >',
             // only "on" + ASCII letters is an event handler
             '<div onfoo1=x onbar=1>'       => '<div onfoo1=x >',
             '<div on1foo=x onbar=1>'       => '<div on1foo=x >',

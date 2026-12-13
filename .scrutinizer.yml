@@ -2,3 +2,8 @@ checks:
     php:
         code_rating: true
         duplication: true
+
+# CI sends the code coverage to Coveralls and Codecov, not to Scrutinizer: without this, a setting of the project on
+# scrutinizer-ci.com makes every inspection wait ~15 minutes for it and then fail ("Waiting for External Code Coverage")
+tools:
+    external_code_coverage: false

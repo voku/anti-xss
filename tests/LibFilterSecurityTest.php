@@ -75,7 +75,7 @@ final class LibFilterSecurityTest extends \PHPUnit\Framework\TestCase
         $this->addToTestArray('<a href="jscript:foo">bar</a>', '<a href="">bar</a>');
         $this->addToTestArray('<a href="vbscript:foo">bar</a>', '<a href="">bar</a>');
         $this->addToTestArray('<a href="view-source:foo">bar</a>', '<a href="">bar</a>');
-        $this->addToTestArray('<a href="  javascript:foo">bar</a>', '<a href="  ">bar</a>');
+        $this->addToTestArray('<a href="  javascript:foo">bar</a>', '<a href="">bar</a>');
         $this->addToTestArray('<a href="jAvAsCrIpT:foo">bar</a>', '<a href="">bar</a>');
 
         // bad protocols with entities (semicolons)

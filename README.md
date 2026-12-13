@@ -64,10 +64,15 @@ Scope and limits of this rule:
 - The context of a `<` is not parsed: the rule is checked from *every* `<` + ASCII letter, also inside of comments,
   `<textarea>`, `<script>` or attribute values (e.g. `<p title="<b onfoo=1>">` becomes `<p title="&lt;b >">`). This is
   conservative on purpose: the browser can see a tag there (`<textarea><p title="</textarea><img onfoo=...>">`).
+  It is also checked from `<` + `:`, `_` or any non-ASCII char (e.g. `<é:p onfoo=1>`): the XML parser of an XHTML page
+  starts a tag there. Every non-ASCII char counts, on purpose more than the name start chars of XML (e.g. `<·p`).
 - Inputs with more than 10000 event handlers (or that exceed a linear scan budget) use a more conservative fallback,
   that also removes `on...=` (after whitespace, `/` or a quote) in text. If PCRE fails, the scan still runs (it does
   not use PCRE).
 - `removeNeverAllowedOnEventsAfterwards(['onAbort'])` still allows `onabort` (only names that are on the list).
+- The evil attributes that are plain names (`style`, `formaction`, `shadowrootmode`, ..., but not a regex from
+  `addEvilAttributes()`) are removed by the same scan and fallback, so that a `>` inside of a quoted value does not
+  hide them, e.g. `<p title=">" style="...">`.
 
 ### If PCRE fails
 

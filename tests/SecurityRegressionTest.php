@@ -370,6 +370,59 @@ final class SecurityRegressionTest extends \PHPUnit\Framework\TestCase
         }
     }
 
+    public function testUrlAttributesWithXssAreEmptied()
+    {
+        // what the filters kept of such a URL was still a URL, e.g. a link to another host or a relative path
+        foreach (
+            [
+                '<a href="javascript&colon;x=1//evil.example">x</a>'                   => '<a href="">x</a>',
+                '<a href="javascript:x=1//evil.example">x</a>'                         => '<a href="">x</a>',
+                '<a href="javascript&colon;window.x=1//<b>">x</a>'                     => '<a href="">x</a>',
+                '<a href="javascript:alert(1)">x</a>'                                  => '<a href="">x</a>',
+                "<a href='java&#x09;script:alert(1)'>x</a>"                             => "<a href=''>x</a>",
+                '<a xlink:href="javascript:alert(1)">x</a>'                            => '<a href="">x</a>',
+                '<img src="javascript:alert(1)">'                                      => '<img src="">',
+                '<a href="data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==">x</a>' => '<a href="">x</a>',
+                '<a href="http://example.com&quot;onclick=&quot;alert(1)">x</a>'       => '<a href="">x</a>',
+            ] as $input => $expected
+        ) {
+            [$output, $found] = self::clean($input);
+            static::assertTrue($found, 'testing: ' . $input);
+            static::assertSame($expected, $output, 'testing: ' . $input);
+        }
+
+        // ... with the replacement, like in "_js_removal_callback()"
+        [$output, $found] = self::clean(
+            '<a href="javascript&colon;x=1//evil.example">x</a>',
+            static function (AntiXSS $antiXss) {
+                $antiXss->setReplacement('[removed]');
+            }
+        );
+        static::assertTrue($found);
+        static::assertSame('<a href="[removed]">x</a>', $output);
+
+        // only "href" / "src": other attributes keep what is left, and a "?", "&" or "|" in front of the name is a
+        // parameter of a URL in the text
+        foreach (
+            [
+                '<a title="javascript:alert(1)">x</a>'        => '<a title="(1)">x</a>',
+                '<div data-src="javascript:alert(1)">x</div>' => '<div data-src="(1)">x</div>',
+                '<p>see ?src="javascript:alert(1)"</p>'      => '<p>see ?src="(1)"</p>',
+            ] as $input => $expected
+        ) {
+            [$output, $found] = self::clean($input);
+            static::assertTrue($found, 'testing: ' . $input);
+            static::assertSame($expected, $output, 'testing: ' . $input);
+        }
+
+        // and a URL without XSS is kept
+        foreach (['<a href="//example.com/x">x</a>', '<a href="https://example.com/?q=a>b">x</a>', '<img src="/a.png?x=1&amp;y=2">'] as $input) {
+            [$output, $found] = self::clean($input);
+            static::assertFalse($found, 'testing: ' . $input);
+            static::assertSame($input, $output, 'testing: ' . $input);
+        }
+    }
+
     public function testEvilTagDirectlyAfterLookalikeTagIsEncoded()
     {
         // side note in ANT-2026-RKI0UXIG: a tag directly after "<header>" skipped the evil-tag check
@@ -427,10 +480,13 @@ final class SecurityRegressionTest extends \PHPUnit\Framework\TestCase
     public function testRemoveNeverAllowedRegexByListOfRegexesOrReplacements()
     {
         // a list of regexes (values) removes these regexes
-        static::assertSame('&lt;!--', (new AntiXSS())->xss_clean('<!--'));
+        //
+        // INFO: "<!-->" is a closed comment, an unclosed "<!--" at the end of the string is always encoded
+        static::assertSame('&lt;!-->', (new AntiXSS())->xss_clean('<!-->'));
         $antiXss = new AntiXSS();
         $antiXss->removeNeverAllowedRegex(['<!--']);
-        static::assertSame('<!--', $antiXss->xss_clean('<!--'));
+        static::assertSame('<!-->', $antiXss->xss_clean('<!-->'));
+        static::assertSame('&lt;!--', $antiXss->xss_clean('<!--'));
 
         // BC: a list of replacements removes all regexes with this replacement
         $antiXss = new AntiXSS();
@@ -452,7 +508,7 @@ final class SecurityRegressionTest extends \PHPUnit\Framework\TestCase
     public static function memoryBudgetProvider(): array
     {
         // [input (1.5 MB), memory_limit]: 4.1.47 needed 223 MB / 57 MB for the first two inputs,
-        // now all inputs need <= 34 MB
+        // now all inputs need <= 35 MB
         return [
             // event names: "preg_match_all()" + arrays needed ~150x the input
             'event names'          => ['str_repeat(" onclick", 190000) . ">"', '64M'],
@@ -462,6 +518,11 @@ final class SecurityRegressionTest extends \PHPUnit\Framework\TestCase
             'quotes'               => ['str_repeat("<a\"\'", 375000) . ">"', '64M'],
             // nested url-encoded control chars: stack for the removal
             'url-encoded controls' => ['str_repeat("%0", 375000) . str_repeat("0", 375000)', '32M'],
+            // "<" in a tag: every "&lt;" was replaced by an 18-byte placeholder before the decoding, ~66x the input
+            'encoded "<" in a tag' => ['"<p " . str_repeat("<", 1500000) . ">"', '64M'],
+            // quoted evil attributes in a tag: "preg_match_all()" + arrays needed ~60x the input (84 MB), PHP < 7.4
+            // still needs it (no offsets in "preg_replace_callback()"), but with fewer arrays per match
+            'quoted evil attributes' => ['"<b " . str_repeat("\'<p>\ronclick=", 107000) . ">"', \PHP_VERSION_ID >= 70400 ? '32M' : '128M'],
         ];
     }
 
@@ -499,6 +560,28 @@ final class SecurityRegressionTest extends \PHPUnit\Framework\TestCase
         static::assertStringStartsWith('OK', (string) \end($output), $inputExpression);
     }
 
+    public function testEvilAttributeRegexWithAGroupRemovesTheWholeQuotedAttribute()
+    {
+        // the length of the quoted value was read from the group "1", that is a group of the added regex here: only
+        // the name was removed, and the value was left as a new attribute or as text in the tag
+        foreach (
+            [
+                '<b dataxevil="<i>" title="t">x</b>'  => '<b  title="t">x</b>',
+                '<b datayevil=\'1\' id="i">x</b>'    => '<b  id="i">x</b>',
+                '<b data-(x)evil="a b c">x</b>'      => '<b data-(x)evil="a b c">x</b>',
+            ] as $input => $expected
+        ) {
+            [$output, $found] = self::clean(
+                $input,
+                static function (AntiXSS $antiXss) {
+                    $antiXss->addEvilAttributes(['data(x|y)evil']);
+                }
+            );
+            static::assertSame($expected, $output, $input);
+            static::assertSame($expected !== $input, $found, $input);
+        }
+    }
+
     public function testDataUrlSplitByTabOrNewline()
     {
         // ANT-2026-A7VEVFY6
@@ -515,5 +598,55 @@ final class SecurityRegressionTest extends \PHPUnit\Framework\TestCase
             static::assertTrue($found, 'testing: ' . $input);
             self::assertNotContainsCaseSensitive('base64', $output, 'testing: ' . $input);
         }
+    }
+
+    public function testBogusCommentsThatAreStillOpenAtTheEndAreEncoded()
+    {
+        // "<!", "<?" and "</" + no ASCII letter are bogus comments, that end at the next ">" of the page behind the
+        // string; "&gt;" (or "%3E") is no ">" for the browser, but it was one in the decoded copy (found by the
+        // fuzz test "FuzzTest")
+        foreach (
+            [
+                'a<![x&gt;'  => 'a&lt;![x&gt;',
+                'a<![x%3E'   => 'a&lt;![x%3E',
+                'a</ x&gt;'  => 'a&lt;/ x&gt;',
+                'a</1 &gt;'  => 'a&lt;/1 &gt;',
+                '<![if x]>b' => '<![if x]>b',
+            ] as $input => $expected
+        ) {
+            [$output, $found] = self::clean($input);
+            static::assertSame($expected, $output, 'testing: ' . $input);
+            static::assertSame($expected !== $input, $found, 'testing: ' . $input);
+        }
+    }
+
+    public function testEntitiesInAnUnquotedValueAreDecodedAlsoNextToAQuotedAttribute()
+    {
+        // "x='y'" in an unquoted value (here in the fragment of the url) was taken for a quoted attribute, and then
+        // no entity of the rest of the tag was decoded, so the encoded "data:" was not found (found by the fuzz test
+        // "FuzzTest"); a browser reads "#x='y'" as a part of the unquoted value
+        foreach (
+            [
+                "<area href=d&#97;ta:text/html;base64,PHNjcmlwdD4=#x='y'>"  => "<area href=PHNjcmlwdD4=#x='y'>",
+                "<area href=d&#97;ta:text/html;base64,PHNjcmlwdD4=#?x='y'>" => "<area href=PHNjcmlwdD4=#?x='y'>",
+                "<b title=x values=&#100;ata:text/html;base64,PHN#x='y'>"   => "<b title=x values=PHN#x='y'>",
+            ] as $input => $expected
+        ) {
+            [$output, $found] = self::clean($input);
+            static::assertSame($expected, $output, 'testing: ' . $input);
+            static::assertTrue($found, 'testing: ' . $input);
+        }
+
+        // the names are not decoded (also not by the browser), and the quoted values are cleaned as before
+        foreach (['<div o&#x6e;x="1" title=&amp;>x</div>', '<p class="x" title=a&amp;b>x</p>'] as $input) {
+            [$output, $found] = self::clean($input);
+            static::assertSame($input, $output, 'testing: ' . $input);
+            static::assertFalse($found, 'testing: ' . $input);
+        }
+
+        // a placeholder from the decoding: the whole tag is decoded (fail closed)
+        [$output, $found] = self::clean('<img src="x" alt="y" title=&#xFDD2;>');
+        static::assertTrue($found);
+        static::assertSame('<img src="x" alt="y">', $output);
     }
 }

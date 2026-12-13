@@ -167,7 +167,6 @@ jobs:
             --by ci \
             --file tools/agent-loop/composer.json \
             --file .github/workflows/ci.yml \
-            --file .agent-loop/todo/cards/ANTIXSS-1.md \
             --scope tools/agent-loop/composer.json \
             --scope .github/workflows/ci.yml \
             --goal "Validate PR #209 with the released agent-loop 0.20.x consumer workflow." \
