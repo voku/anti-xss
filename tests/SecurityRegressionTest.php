@@ -520,6 +520,9 @@ final class SecurityRegressionTest extends \PHPUnit\Framework\TestCase
             'url-encoded controls' => ['str_repeat("%0", 375000) . str_repeat("0", 375000)', '32M'],
             // "<" in a tag: every "&lt;" was replaced by an 18-byte placeholder before the decoding, ~66x the input
             'encoded "<" in a tag' => ['"<p " . str_repeat("<", 1500000) . ">"', '64M'],
+            // quoted evil attributes in a tag: "preg_match_all()" + arrays needed ~60x the input (84 MB), PHP < 7.4
+            // still needs it (no offsets in "preg_replace_callback()"), but with fewer arrays per match
+            'quoted evil attributes' => ['"<b " . str_repeat("\'<p>\ronclick=", 107000) . ">"', \PHP_VERSION_ID >= 70400 ? '32M' : '128M'],
         ];
     }
 
@@ -555,6 +558,28 @@ final class SecurityRegressionTest extends \PHPUnit\Framework\TestCase
 
         static::assertSame(0, $exitCode, $inputExpression . ': ' . \implode("\n", $output));
         static::assertStringStartsWith('OK', (string) \end($output), $inputExpression);
+    }
+
+    public function testEvilAttributeRegexWithAGroupRemovesTheWholeQuotedAttribute()
+    {
+        // the length of the quoted value was read from the group "1", that is a group of the added regex here: only
+        // the name was removed, and the value was left as a new attribute or as text in the tag
+        foreach (
+            [
+                '<b dataxevil="<i>" title="t">x</b>'  => '<b  title="t">x</b>',
+                '<b datayevil=\'1\' id="i">x</b>'    => '<b  id="i">x</b>',
+                '<b data-(x)evil="a b c">x</b>'      => '<b data-(x)evil="a b c">x</b>',
+            ] as $input => $expected
+        ) {
+            [$output, $found] = self::clean(
+                $input,
+                static function (AntiXSS $antiXss) {
+                    $antiXss->addEvilAttributes(['data(x|y)evil']);
+                }
+            );
+            static::assertSame($expected, $output, $input);
+            static::assertSame($expected !== $input, $found, $input);
+        }
     }
 
     public function testDataUrlSplitByTabOrNewline()

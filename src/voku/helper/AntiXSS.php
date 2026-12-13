@@ -105,8 +105,19 @@ final class AntiXSS
 
     /**
      * Max. bytes of the clean values (+ ~100 bytes per entry) in the cache of nested "xss_clean()"-calls.
+     *
+     * INFO: also not more than the input of the "xss_clean()"-call has (but at least
+     *       "MIN_NESTED_CLEAN_CACHE_BYTES"): the clean value of a long attribute value is mostly only needed once (the
+     *       next pass gets the clean value, not the cached one), but it was kept for the rest of the call, e.g. ~7
+     *       bytes per input byte for a tag with one long value with many "<" (see
+     *       "FuzzTest::testRandomInputsNeedLinearMemory()")
      */
     private const MAX_NESTED_CLEAN_CACHE_BYTES = 8388608;
+
+    /**
+     * Min. value for the max. bytes in the cache of nested "xss_clean()"-calls (see "MAX_NESTED_CLEAN_CACHE_BYTES").
+     */
+    private const MIN_NESTED_CLEAN_CACHE_BYTES = 65536;
 
     /**
      * Placeholders for "&lt;" and "&gt;", while the rest of a tag is decoded.
@@ -706,6 +717,13 @@ final class AntiXSS
     private $_cache_nested_clean_bytes;
 
     /**
+     * Max. bytes in "_cache_nested_clean" for the current "xss_clean()"-call (see "MAX_NESTED_CLEAN_CACHE_BYTES").
+     *
+     * @var int
+     */
+    private $_cache_nested_clean_max_bytes = self::MAX_NESTED_CLEAN_CACHE_BYTES;
+
+    /**
      * @var string
      */
     private $_cache_evil_attributes_regex_string = '';
@@ -908,7 +926,7 @@ final class AntiXSS
         ) {
             // INFO: "(?<![\p{L}...])" -> an attribute name only starts at its first char, otherwise every char of a long
             //       name (or unquoted value) is a new start, that reads the rest of it (quadratic runtime without PCRE-JIT)
-            $matchesTmp = $this->_find_quoted_attributes("[?|&]?(?<![\p{L}\d_\-\[\]])[\p{L}\d_\-\[\]]+\s*=\s*([\"'])(?<attr>[^\1]*?)\\1", 'attr', $str, $strMasked, $quotedAttributes);
+            $matchesTmp = $this->_find_quoted_attribute_values($str, $strMasked, $quotedAttributes);
 
             if ($matchesTmp === null) {
                 // PCRE failed: fail closed (the attributes behind the failure were not collected, so the whole tag is
@@ -951,12 +969,12 @@ final class AntiXSS
                     } else {
                         $str = $parts[0];
                         foreach ($quotedAttributes as $i => $quotedAttribute) {
-                            $str .= $quotedAttribute . $parts[$i + 1];
+                            $str .= self::_quoted_attribute_from_key($quotedAttribute, $matchesTmp[$quotedAttribute]) . $parts[$i + 1];
                         }
                     }
                 }
 
-                foreach ($matchesTmp as $quotedAttribute => $attr) {
+                foreach ($matchesTmp as $attrKey => $attr) {
                     if ($attr !== '') {
                         $urlPartClean = $this->_nested_clean($attr);
 
@@ -970,7 +988,7 @@ final class AntiXSS
                             //       name is a parameter of a URL in the text, not an attribute
                             //
                             // INFO: "false" (PCRE failed) -> fail closed (emptied)
-                            if (\preg_match('/^(?:href|src)\s*=/i', (string) $quotedAttribute) !== 0) {
+                            if (\preg_match('/^\x00?(?:href|src)\s*=/i', (string) $attrKey) !== 0) {
                                 $urlPartClean = $this->_replacement;
                             }
 
@@ -1044,7 +1062,7 @@ final class AntiXSS
         }
 
         $bytes = $cacheBytes['bytes'] + 100 + ($strClean === false ? 0 : \strlen($strClean));
-        if (\count($cache) < self::MAX_NESTED_CLEAN_CACHE_SIZE && $bytes <= self::MAX_NESTED_CLEAN_CACHE_BYTES) {
+        if (\count($cache) < self::MAX_NESTED_CLEAN_CACHE_SIZE && $bytes <= $this->_cache_nested_clean_max_bytes) {
             $cache[$cacheKey] = $strClean;
             $cacheBytes['bytes'] = $bytes;
         }
@@ -1087,9 +1105,13 @@ final class AntiXSS
      *       of quotes without a reachable ">" (ReDoS). This scan follows all ways the regex could match at
      *       once (a quote can be closed by any later quote of the same kind) and returns the first ">" that
      *       is reachable outside of quotes. States that a previous scan already visited are remembered in a
-     *       bitmap (one byte per input byte), so that no part of the string is scanned twice in the same
-     *       state: linear time and linear (1x) memory. The tags are yielded one by one, so that no list of
-     *       all tags is built.
+     *       bitmap, so that no part of the string is scanned twice in the same state: linear time and linear
+     *       memory. The tags are yielded one by one, so that no list of all tags is built.
+     *
+     * INFO: A scan only stops at a ">", '"' or "'", so the bitmap has one byte per such char (and not per byte of
+     *       the string): its index is the number of these chars in front of the offset. The start of a scan never
+     *       moves back, so these chars are counted only once ("substr_count()" from the last start on), and
+     *       every step of a scan goes to the next such char (index + 1).
      * </p>
      *
      * @param string $str
@@ -1107,12 +1129,18 @@ final class AntiXSS
 
         $length = \strlen($str);
 
-        // bitmap: bit "state" is set for an offset, if a scan already was at this offset in this state
+        // bitmap: bit "state" is set for a relevant char ('>', '"' or "'"), if a scan already was there in this state
         $visited = null;
 
-        // cache for the first relevant char after a tag name (no '>', '"' or "'" in [$cacheFrom, $cacheTo))
+        // cache for the first relevant char after a tag name (no '>', '"' or "'" in [$cacheFrom, $cacheTo)) + its
+        // index in the bitmap (-1: not counted yet)
         $cacheFrom = -1;
         $cacheTo = -1;
+        $cacheToIndex = -1;
+
+        // the number of relevant chars in [0, $countedTo)
+        $countedTo = 0;
+        $counted = 0;
 
         $pos = 0;
         while (($start = \strpos($str, '<', $pos)) !== false && $start < $lastGt) {
@@ -1145,8 +1173,10 @@ final class AntiXSS
             if ($cursor < $cacheFrom || $cursor > $cacheTo) {
                 $cacheFrom = $cursor;
                 $cacheTo = $cursor + \strcspn($str, '>"\'', $cursor);
+                $cacheToIndex = -1;
             }
             $next = $cacheTo;
+            $index = $cacheToIndex;
 
             // state: is the next relevant char reachable outside of quotes + was a quote of this kind opened
             $reachable = true;
@@ -1164,15 +1194,28 @@ final class AntiXSS
                     break;
                 }
 
+                if ($index === -1) {
+                    // INFO: "$next" is the first relevant char of this scan ("$cacheTo"), it's never in front of
+                    //       "$countedTo" (see above)
+                    if ($next > $countedTo) {
+                        $counted += \substr_count($str, '>', $countedTo, $next - $countedTo)
+                                    + \substr_count($str, '"', $countedTo, $next - $countedTo)
+                                    + \substr_count($str, "'", $countedTo, $next - $countedTo);
+                        $countedTo = $next;
+                    }
+                    $index = $counted;
+                    $cacheToIndex = $index;
+                }
+
                 $stateBit = 1 << (($reachable ? 4 : 0) | ($openDouble ? 2 : 0) | ($openSingle ? 1 : 0));
                 if ($visited === null) {
-                    $visited = \str_repeat("\0", $length);
-                } elseif ((\ord($visited[$next]) & $stateBit) !== 0) {
+                    $visited = \str_repeat("\0", \substr_count($str, '>') + \substr_count($str, '"') + \substr_count($str, "'"));
+                } elseif ((\ord($visited[$index]) & $stateBit) !== 0) {
                     // INFO: a previous scan was here in the same state and did not find the end of a tag
                     //       (a successful scan only visits offsets in front of the next start)
                     break;
                 }
-                $visited[$next] = \chr(\ord($visited[$next]) | $stateBit);
+                $visited[$index] = \chr(\ord($visited[$index]) | $stateBit);
 
                 $char = $str[$next];
                 if ($char === '>') {
@@ -1194,6 +1237,7 @@ final class AntiXSS
                 }
 
                 $next += 1 + \strcspn($str, '>"\'', $next + 1);
+                ++$index;
             }
 
             if ($end === null) {
@@ -1268,12 +1312,24 @@ final class AntiXSS
         // replace the diamond question mark (�) and invalid-UTF8 chars
         //
         // INFO: without "ext-mbstring" the vendor method uses PCRE ("UTF8::clean()"), so it must fail closed, too
-        $str = $this->_failClosedVendorCall(
-            static function ($str) {
-                return UTF8::replace_diamond_question_mark($str, '');
-            },
-            $str
-        );
+        //
+        // INFO: with "ext-mbstring" the vendor method returns valid UTF-8 without U+FFFD as it is, but as a new
+        //       string ("mb_convert_encoding()"): that was a copy of the whole string at every pass and nesting
+        //       level, while the caller still holds the old one (see "FuzzTest::testRandomInputsNeedLinearMemory()")
+        if (
+            !\extension_loaded('mbstring')
+            ||
+            \strpos($str, "\xEF\xBF\xBD") !== false
+            ||
+            \preg_match('//u', $str) !== 1
+        ) {
+            $str = $this->_failClosedVendorCall(
+                static function ($str) {
+                    return UTF8::replace_diamond_question_mark($str, '');
+                },
+                $str
+            );
+        }
 
         // remove invisible characters (also url-encoded ones like "%00")
         $str = $this->_remove_invisible_characters($str);
@@ -2226,7 +2282,7 @@ final class AntiXSS
 
         if (\strpos($str, '=') !== false) {
             // INFO: "(?<!\s)" + "(?<![\p{L}...])" -> see "_decode_entity()", the same for the whitespace before the name
-            $matchesTmp = $this->_find_quoted_attributes('(?<!\s)\s*(?<![\p{L}\d_\-\[\]])[\p{L}\d_\-\[\]]+\s*=\s*(?:(["\'])(?:[^\1]*?)\\1|\\\"(?:[^"]*?)\\\")', 0, $str);
+            $matchesTmp = $this->_find_quoted_attributes('(?<!\s)\s*(?<![\p{L}\d_\-\[\]])[\p{L}\d_\-\[\]]+\s*=\s*(?:(["\'])(?:[^\1]*?)\\1|\\\"(?:[^"]*?)\\\")', $str);
             if ($matchesTmp === null) {
                 // PCRE failed: fail closed, the whole string is checked by the caller
                 return $str;
@@ -2240,47 +2296,53 @@ final class AntiXSS
     }
 
     /**
-     * Find the quoted attributes of a html-tag in one pass over the string.
+     * Find the quoted attribute values of a html-tag in one pass over the string (see "_find_quoted_attributes()").
      *
      * <p>
      * <br />
-     * INFO: This replaces a loop that removed every found attribute from the string via "str_replace()" and
-     *       searched again from the start ("preg_match()" + "substr_count()"), so that the whole tag was
-     *       scanned for every attribute (quadratic runtime for a tag with many different attributes).
+     * INFO: Only the values are kept, not the whole attributes, so that a long value is not held twice (once in the
+     *       attribute and once as the value) while it's cleaned (see "FuzzTest::testRandomInputsNeedLinearMemory()").
+     *       The key of a short value is the whole attribute (like in "_find_quoted_attributes()"), the key of a
+     *       long value is "\0" + the attribute in front of the value + the hash of the value: in both cases a
+     *       repeated attribute is returned once, and the key starts like the attribute (after the "\0"), see
+     *       "_quoted_attribute_from_key()".
      * </p>
      *
-     * @param string        $regex            <p>The regex for one attribute, without delimiters.</p>
-     * @param int|string    $group            <p>The capture group that is returned for every attribute.</p>
      * @param string        $str
      * @param string|null   $strMasked        <p>Returns the string, with "PLACEHOLDER_QUOTED_ATTRIBUTE" for every
      *                                        found attribute.</p>
-     * @param string[]|null $quotedAttributes <p>Returns every found attribute (the whole match), in order.</p>
+     * @param string[]|null $quotedAttributes <p>Returns the key of every found attribute, in order.</p>
      *
      * @return string[]|null
-     *                       <p>The capture group by matched string, so that a repeated attribute is returned once,
-     *                       or null if PCRE failed.</p>
+     *                       <p>The values by key (see above), or null if PCRE failed.</p>
      *
      * @phpstan-param-out string $strMasked
      * @phpstan-param-out list<string> $quotedAttributes
      *
      * @phpstan-return array<string, string>|null
      */
-    private function _find_quoted_attributes($regex, $group, $str, &$strMasked = null, &$quotedAttributes = null)
+    private function _find_quoted_attribute_values($str, &$strMasked = null, &$quotedAttributes = null)
     {
-        // INFO: like the old loop, the search ends behind an attribute ("\G") if fewer than two '"' and fewer
-        //       than two "'" are left ("(*COMMIT)(*FAIL)": no match, also not from a later start): no quoted
-        //       value can follow, so the attribute regex is not tried on every char of the rest (e.g. on a
-        //       long text behind the last attribute, see "tests/fixtures/image.html")
+        // INFO: see "_find_quoted_attributes()"
         static $REGEX_NO_QUOTED_VALUE_LEFT = '\G[^"\']*+(?:"[^"\']*+\'?+|\'[^"\']*+"?+)?+[^"\']*+\z(*COMMIT)(*FAIL)';
 
-        // INFO: only one string per attribute is kept, the match-arrays need ~50x the memory of the input
+        // INFO: "(?<![\p{L}...])" -> see "_decode_entity()"; "[^\1]" is any char but "\x01" (not the quote), so
+        //       the value ends at the first quote of its kind
+        static $REGEX_ATTRIBUTE = '(?<head>[?|&]?(?<![\p{L}\d_\-\[\]])[\p{L}\d_\-\[\]]+\s*=\s*(?<quote>["\']))(?<value>[^\1]*?)\k<quote>';
+
         $matchesTmp = [];
         $quotedAttributes = [];
         $result = \preg_replace_callback(
-            '#' . $REGEX_NO_QUOTED_VALUE_LEFT . '|' . $regex . '#u',
-            static function ($matches) use (&$matchesTmp, &$quotedAttributes, $group) {
-                $matchesTmp[$matches[0]] = $matches[$group];
-                $quotedAttributes[] = $matches[0];
+            '#' . $REGEX_NO_QUOTED_VALUE_LEFT . '|' . $REGEX_ATTRIBUTE . '#u',
+            static function ($matches) use (&$matchesTmp, &$quotedAttributes) {
+                $value = $matches['value'];
+                if (\strlen($value) <= 64) {
+                    $key = $matches[0];
+                } else {
+                    $key = "\0" . $matches['head'] . \hash('sha256', $value, true);
+                }
+                $matchesTmp[$key] = $value;
+                $quotedAttributes[] = $key;
 
                 return self::PLACEHOLDER_QUOTED_ATTRIBUTE;
             },
@@ -2294,6 +2356,72 @@ final class AntiXSS
             return null;
         }
         $strMasked = $result;
+
+        return $matchesTmp;
+    }
+
+    /**
+     * The whole attribute for a key of "_find_quoted_attribute_values()".
+     *
+     * @param string $key
+     * @param string $value
+     *
+     * @return string
+     */
+    private static function _quoted_attribute_from_key($key, $value)
+    {
+        if ($key === '' || $key[0] !== "\0") {
+            return $key;
+        }
+
+        // "\0" + the attribute in front of the value (it ends with the quote) + the hash of the value (32 bytes)
+        $head = (string) \substr($key, 1, -32);
+
+        return $head . $value . \substr($head, -1);
+    }
+
+    /**
+     * Find the quoted attributes of a html-tag in one pass over the string.
+     *
+     * <p>
+     * <br />
+     * INFO: This replaces a loop that removed every found attribute from the string via "str_replace()" and
+     *       searched again from the start ("preg_match()" + "substr_count()"), so that the whole tag was
+     *       scanned for every attribute (quadratic runtime for a tag with many different attributes).
+     * </p>
+     *
+     * @param string $regex <p>The regex for one attribute, without delimiters.</p>
+     * @param string $str
+     *
+     * @return string[]|null
+     *                       <p>The found attributes (the whole match) by match, so that a repeated attribute is
+     *                       returned once, or null if PCRE failed.</p>
+     *
+     * @phpstan-return array<string, string>|null
+     */
+    private function _find_quoted_attributes($regex, $str)
+    {
+        // INFO: like the old loop, the search ends behind an attribute ("\G") if fewer than two '"' and fewer
+        //       than two "'" are left ("(*COMMIT)(*FAIL)": no match, also not from a later start): no quoted
+        //       value can follow, so the attribute regex is not tried on every char of the rest (e.g. on a
+        //       long text behind the last attribute, see "tests/fixtures/image.html")
+        static $REGEX_NO_QUOTED_VALUE_LEFT = '\G[^"\']*+(?:"[^"\']*+\'?+|\'[^"\']*+"?+)?+[^"\']*+\z(*COMMIT)(*FAIL)';
+
+        // INFO: only one string per attribute is kept, the match-arrays need ~50x the memory of the input
+        $matchesTmp = [];
+        $result = \preg_replace_callback(
+            '#' . $REGEX_NO_QUOTED_VALUE_LEFT . '|' . $regex . '#u',
+            static function ($matches) use (&$matchesTmp) {
+                $matchesTmp[$matches[0]] = $matches[0];
+
+                return '';
+            },
+            $str
+        );
+        if ($result === null) {
+            // PCRE failed (e.g. "pcre.backtrack_limit"): this must not be taken for "no more attributes"
+            return null;
+        }
 
         return $matchesTmp;
     }
@@ -3780,19 +3908,10 @@ final class AntiXSS
 
         // INFO: the value is in a lookahead, so that a value does not hide a name in it, if the name of the value is
         //       no attribute name of a tag (e.g. 'x srcdoc="<b srcdoc=\'1\'>"')
-        $found = \preg_match_all(
-            '/(?<!\p{L})(?:' . $this->_cache_evil_attributes_regex_string . ')(?=(\s*+=\s*+(?:\'[^\']*+\'|"[^"]*+")))/ius',
-            $str,
-            $matches,
-            \PREG_SET_ORDER | \PREG_OFFSET_CAPTURE
-        );
-        if ($found === false) {
-            return null;
-        }
-
-        if ($found === 0) {
-            return $str;
-        }
+        //
+        // INFO: the value is the last group (it always matches), not the group "1": an evil attribute added via
+        //       "addEvilAttributes()" can be a regex with groups
+        $regex = '/(?<!\p{L})(?:' . $this->_cache_evil_attributes_regex_string . ')(?=(\s*+=\s*+(?:\'[^\']*+\'|"[^"]*+")))/ius';
 
         $result = '';
         $offset = 0;
@@ -3800,9 +3919,7 @@ final class AntiXSS
         $lastLt = -1;
         $secondLastLt = -1;
         $lastGt = -1;
-        foreach ($matches as $match) {
-            $start = $match[0][1];
-
+        $removeMatch = function ($start, $length) use ($str, &$count, &$result, &$offset, &$scanned, &$lastLt, &$secondLastLt, &$lastGt) {
             // the positions of the last "<" (and the one in front of it) and of the last ">" in front of the name
             while (($scanned += \strcspn($str, '<>', $scanned)) < $start) {
                 if ($str[$scanned] === '<') {
@@ -3818,12 +3935,47 @@ final class AntiXSS
             // be a "<", if there is another "<" in front of it)
             $lt = $lastLt < $start - 1 ? $lastLt : $secondLastLt;
             if ($lt === -1 || $lt < $lastGt || $start < $offset) {
-                continue;
+                return;
             }
 
             $result .= \substr($str, $offset, $start - $offset) . $this->_replacement;
-            $offset = $start + \strlen($match[0][0]) + \strlen($match[1][0]);
+            $offset = $start + $length;
             ++$count;
+        };
+
+        if (\PHP_VERSION_ID >= 70400) {
+            // INFO: one match after the other (with its offset), "preg_match_all()" keeps ~650 bytes of arrays per
+            //       match, e.g. ~30 bytes per input byte for a tag full of short quoted evil attributes (see
+            //       "FuzzTest::testRandomInputsNeedLinearMemory()")
+            $found = \preg_replace_callback(
+                $regex,
+                static function ($matches) use ($removeMatch) {
+                    $value = \end($matches);
+                    $removeMatch($matches[0][1], \strlen($matches[0][0]) + \strlen($value[0]));
+
+                    return '';
+                },
+                $str,
+                -1,
+                $foundCount,
+                \PREG_OFFSET_CAPTURE
+            );
+            if ($found === null) {
+                $count = 0;
+
+                return null;
+            }
+        } else {
+            // INFO: "PREG_PATTERN_ORDER" needs fewer arrays per match than "PREG_SET_ORDER"
+            $found = \preg_match_all($regex, $str, $matches, \PREG_PATTERN_ORDER | \PREG_OFFSET_CAPTURE);
+            if ($found === false) {
+                return null;
+            }
+
+            $values = \end($matches);
+            foreach ($matches[0] as $i => $match) {
+                $removeMatch($match[1], \strlen($match[0]) + \strlen($values[$i][0]));
+            }
         }
 
         return $count === 0 ? $str : $result . \substr($str, $offset);
@@ -5024,6 +5176,10 @@ final class AntiXSS
         if ($this->_nested_clean_depth === 0) {
             $this->_cache_nested_clean = null;
             $this->_cache_nested_clean_bytes = null;
+            $this->_cache_nested_clean_max_bytes = \min(
+                self::MAX_NESTED_CLEAN_CACHE_BYTES,
+                \max(self::MIN_NESTED_CLEAN_CACHE_BYTES, \strlen((string) $str))
+            );
         }
 
         try {

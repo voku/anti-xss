@@ -179,8 +179,8 @@ final class FuzzTest extends \PHPUnit\Framework\TestCase
         }
 
         // INFO: PHP 7 needs more memory for the same strings and arrays (the scanned version: 62 - 87 bytes per input
-        //       byte for these inputs, PHP 8: 50 - 74)
-        $limit = \PHP_VERSION_ID < 80000 ? 60 : 48;
+        //       byte for these inputs, PHP 8: 50 - 74; before #233: up to 53.5 / 37.5, now up to ~30 / ~22)
+        $limit = \PHP_VERSION_ID < 80000 ? 36 : 28;
 
         $failures = [];
         foreach ($results as $i => $result) {
