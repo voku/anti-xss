@@ -33,8 +33,8 @@ final class XssTest extends \PHPUnit\Framework\TestCase
 
     public function testRunOfLeadingBomsIsRemovedInOnePass()
     {
-        // "UTF8::remove_bom()" removes only one BOM of each kind per call: a run of them needed one (full) pass per
-        // BOM (100 of them: RuntimeException), and the passes multiplied in nested attribute values
+        // "UTF8::remove_bom()" of portable-utf8 < 7.0 removed only one BOM of each kind per call: a run of them needed
+        // one (full) pass per BOM (100 of them: RuntimeException), and the passes multiplied in nested attribute values
         $boms = [
             "\xC3\xAF\xC2\xBB\xC2\xBF", // UTF-8 BOM as "WINDOWS-1252"
             "  \xC3\xBE\xC3\xBF", // UTF-32 (BE) BOM as "WINDOWS-1252"
@@ -64,56 +64,6 @@ final class XssTest extends \PHPUnit\Framework\TestCase
         }
     }
 
-    public function testRemoveBomIsTheVendorMethodRepeatedUntilNothingChanges()
-    {
-        $method = new \ReflectionMethod(AntiXSS::class, '_remove_bom');
-        if (\PHP_VERSION_ID < 80100) {
-            $method->setAccessible(true);
-        }
-        $antiXss = new AntiXSS();
-
-        $parts = [
-            "\xEF\xBB\xBF", // UTF-8 BOM
-            "\xC3\xAF\xC2\xBB\xC2\xBF", // UTF-8 BOM as "WINDOWS-1252"
-            "\x00\x00\xFE\xFF", // UTF-32 (BE) BOM
-            "  \xC3\xBE\xC3\xBF", // UTF-32 (BE) BOM as "WINDOWS-1252"
-            "\xFF\xFE\x00\x00", // UTF-32 (LE) BOM
-            "\xC3\xBF\xC3\xBE  ", // UTF-32 (LE) BOM as "WINDOWS-1252"
-            "\xFE\xFF", // UTF-16 (BE) BOM
-            "\xC3\xBE\xC3\xBF", // UTF-16 (BE) BOM as "WINDOWS-1252"
-            "\xFF\xFE", // UTF-16 (LE) BOM
-            "\xC3\xBF\xC3\xBE", // UTF-16 (LE) BOM as "WINDOWS-1252"
-            // no BOM
-            '',
-            ' ',
-            "\x00",
-            "\xC3",
-            'a',
-        ];
-
-        foreach ($parts as $first) {
-            foreach ($parts as $second) {
-                foreach ($parts as $third) {
-                    foreach (['', 'a', $first] as $fourth) {
-                        $str = $first . $second . $third . $fourth;
-
-                        $expected = $str;
-                        do {
-                            $expectedBefore = $expected;
-                            $expected = UTF8::remove_bom($expected);
-                        } while ($expectedBefore !== $expected);
-
-                        static::assertSame($expected, $method->invoke($antiXss, $str), 'testing: ' . \bin2hex($str));
-                    }
-                }
-            }
-        }
-
-        static::assertSame('', $method->invoke($antiXss, ''));
-        static::assertSame('a' . $parts[1], $method->invoke($antiXss, 'a' . $parts[1]));
-        static::assertSame('a', $method->invoke($antiXss, \str_repeat($parts[1] . $parts[9], 50000) . 'a'));
-    }
-
     public function testEvilTagFollowedByNonSpaceWhitespaceIsEncoded()
     {
         $tags = ['style', 'svg', 'math', 'frameset', 'STYLE'];
@@ -139,9 +89,9 @@ final class XssTest extends \PHPUnit\Framework\TestCase
 
     public function testControlCharactersAreHandledTheSameWithoutMbstring()
     {
-        // INFO: without "ext-mbstring", "UTF8::replace_diamond_question_mark()" also deletes the control characters
-        //       (via "UTF8::clean()"); PHPUnit itself needs the extension, so "portable-utf8" is switched to its
-        //       code path without it here
+        // INFO: without "ext-mbstring", "UTF8::replace_diamond_question_mark()" of portable-utf8 < 7.0 also deleted
+        //       the control characters (via "UTF8::clean()"); PHPUnit itself needs the extension, so "portable-utf8"
+        //       is switched to its code path without it here
         UTF8::checkForSupport();
         $setMbstringSupport = \Closure::bind(
             static function (bool $mbstringSupport): bool {
