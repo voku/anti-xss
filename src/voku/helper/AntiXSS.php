@@ -1629,7 +1629,15 @@ final class AntiXSS
 
     /**
      * Remove all event names (e.g. "onclick") that are followed by something that makes them usable as
-     * an event handler ("(...)", "=", a later ">" or the end of the string).
+     * an event handler ("(...)", "=", a ">" in the same tag or the end of the string).
+     *
+     * <p>
+     * <br />
+     * INFO: "In the same tag" means: the next "<" or ">" behind the name is a ">". Before, any later ">" in the
+     *       string was enough, so that also a name in the text in front of another tag was removed (e.g. the
+     *       second "onend" in "<p>onend</p> onend <p>x</p>"). Without an "=" behind it, such a name can not get
+     *       a value in a tag, because a "<" there starts the next attribute name.
+     * </p>
      *
      * <p>
      * <br />
@@ -1680,7 +1688,6 @@ final class AntiXSS
         $count = (int) (\strlen($offsets) / 8);
 
         $length = \strlen($marked);
-        $lastGt = \strrpos($marked, '>');
         $lastClosingParenthesis = \strrpos($marked, ')');
 
         // summary of the (already cleaned) text after the current event name
@@ -1696,6 +1703,10 @@ final class AntiXSS
             \preg_match('#[^\p{L}@.!?>-]$#u', $this->_replacement) !== 0
         );
 
+        // the first "<" or ">" after the current event name ("" for none): only a name in a tag ("onclick ... >",
+        // the next angle bracket is ">") can be an attribute, not a name in the text ("onclick <p>" or "</p> onclick <p>")
+        $nextAngleBracket = '';
+
         $gapEnd = $length;
         for ($i = $count - 1; $i >= 0; --$i) {
             /** @var int[] $name */
@@ -1706,6 +1717,12 @@ final class AntiXSS
 
             $gap = (string) \substr($marked, $nameEnd + 1, $gapEnd - $nameEnd - 1);
 
+            $angleBracketPosition = \strcspn($gap, '<>');
+            if ($angleBracketPosition < \strlen($gap)) {
+                $nextAngleBracket = $gap[$angleBracketPosition];
+            }
+            $isInTag = $nextAngleBracket === '>';
+
             $tailAfterName = $this->_events_tail_summary_compose($gap, $tail);
 
             // INFO: a name directly behind another name (e.g. "onclickonclick>") is only matched after the
@@ -1715,10 +1732,10 @@ final class AntiXSS
             $isBehindName = $name['start'] > 0 && $marked[$name['start'] - 1] === "\x02";
 
             $isEvent = $isBehindName ? (
-                $replacementAllowsNameBehind && $lastGt !== false && $lastGt > $nameEnd
+                $replacementAllowsNameBehind && $isInTag
             ) : (
                 // "onclick ... >"
-                ($lastGt !== false && $lastGt > $nameEnd)
+                $isInTag
                 ||
                 // "onclick(...)"
                 (

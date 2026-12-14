@@ -101,8 +101,8 @@
     },
     {
         "input": "onclick <img>x",
-        "output": " <img>x",
-        "found": true
+        "output": "onclick <img>x",
+        "found": false
     },
     {
         "input": "%00&lt;script1onload<iframe ",
@@ -266,7 +266,7 @@
     },
     {
         "input": "onloadPHNjcmlwdD4=onloadhref=<iframe &lt;script&#58image/svg+xml:&#x3a;<svg<img>x:",
-        "output": "PHNjcmlwdD4=href=&lt;iframe &lt;script:image/svg+xml::<svg&lt;img>x:",
+        "output": "onloadPHNjcmlwdD4=onloadhref=&lt;iframe &lt;script:image/svg+xml::<svg&lt;img>x:",
         "found": true
     },
     {
@@ -361,7 +361,7 @@
     },
     {
         "input": "onload<img>expression(image/svg+xmljava&lt;><!--%253C",
-        "output": "<img>image/svg+xmljava&lt;>&lt;!--%253C",
+        "output": "onload<img>image/svg+xmljava&lt;>&lt;!--%253C",
         "found": true
     },
     {
@@ -371,7 +371,7 @@
     },
     {
         "input": "onclick/b<img &#x3a)/src=</script>)1%253C1&lt;",
-        "output": "/b<img >)1%253C1&lt;",
+        "output": "onclick/b<img >)1%253C1&lt;",
         "found": true
     },
     {
@@ -476,8 +476,8 @@
     },
     {
         "input": "url(`onclickscript&lt;script&#581base64,%253C<img>1",
-        "output": "url(`script&lt;script&#581;base64,%253C<img>1",
-        "found": true
+        "output": "url(`onclickscript&lt;script&#581base64,%253C<img>1",
+        "found": false
     },
     {
         "input": "alert(1)srcdoc=",
@@ -981,8 +981,8 @@
     },
     {
         "input": "onclick<header>(",
-        "output": "<header>(",
-        "found": true
+        "output": "onclick<header>(",
+        "found": false
     },
     {
         "input": "%0bexpression(",
@@ -1161,7 +1161,7 @@
     },
     {
         "input": "shadowrootmode'\n<style=onclickonclick'url(<header>%00\n",
-        "output": "shadowrootmode'\n&lt;style='url(<header>\n",
+        "output": "shadowrootmode'\n&lt;style=onclickonclick'url(<header>\n",
         "found": true
     },
     {
@@ -1651,7 +1651,7 @@
     },
     {
         "input": "script</script>PHNjcmlwdD4=onloadPHNjcmlwdD4=<`\"</script><img>&colon;&lt;: ",
-        "output": "scriptPHNjcmlwdD4=PHNjcmlwdD4=<img>&colon;&lt;: ",
+        "output": "scriptPHNjcmlwdD4=onloadPHNjcmlwdD4=<img>&colon;&lt;: ",
         "found": true
     },
     {
@@ -2581,7 +2581,7 @@
     },
     {
         "input": "%0bonload%3Csrcdoc=--><&#x3a;base64,",
-        "output": "<srcdoc=-->&lt;:base64,",
+        "output": "onload<srcdoc=-->&lt;:base64,",
         "found": true
     },
     {
@@ -2881,8 +2881,8 @@
     },
     {
         "input": "data:onclick<img 1b>-->onclickshadowrootmode\\text/htmlscript",
-        "output": "data:<img 1b>-->onclickshadowrootmode\\text/htmlscript",
-        "found": true
+        "output": "data:onclick<img 1b>-->onclickshadowrootmode\\text/htmlscript",
+        "found": false
     },
     {
         "input": "\"PHNjcmlwdD4=<script>(&#x3a;>(`",
@@ -3031,8 +3031,8 @@
     },
     {
         "input": "\\&quot;java%0dbase64,onload b<header>shadowrootmode",
-        "output": "\\&quot;java%0dbase64, b<header>shadowrootmode",
-        "found": true
+        "output": "\\&quot;java%0dbase64,onload b<header>shadowrootmode",
+        "found": false
     },
     {
         "input": ":href=onclick/\"text/html&gt;javascript:onerror=",
@@ -3771,7 +3771,7 @@
     },
     {
         "input": "<header>&lt;onload<shadowrootmode<header>javascript:<style>bbx>-base64,",
-        "output": "<header>&lt;<shadowrootmode&lt;header>>bbx>-base64,",
+        "output": "<header>&lt;onload<shadowrootmode&lt;header>>bbx>-base64,",
         "found": true
     },
     {
@@ -3991,7 +3991,7 @@
     },
     {
         "input": "onloadimage/svg+xmlexpression(%0b<img>",
-        "output": "image/svg+xml<img>",
+        "output": "onloadimage/svg+xml<img>",
         "found": true
     },
     {
@@ -4051,7 +4051,7 @@
     },
     {
         "input": "<style>onload<img>%3C&#x3a;%00",
-        "output": "&lt;style&gt;<img>%3C&#x3a;",
+        "output": "&lt;style&gt;onload<img>%3C&#x3a;",
         "found": true
     },
     {
@@ -4166,7 +4166,7 @@
     },
     {
         "input": "onloadbase64,&#x3a+ADw-document.cookie&colon;&quot;<!--<img>\")style=script<header>",
-        "output": "base64,&#x3a;<:\"&lt;!--&lt;img>\")style=script<header>",
+        "output": "onloadbase64,&#x3a;<:\"&lt;!--&lt;img>\")style=script<header>",
         "found": true
     },
     {
@@ -4256,7 +4256,7 @@
     },
     {
         "input": "expression(onload<iframe :&quot;document.cookie<iframe -href=href=\"<header>&#x3a",
-        "output": "&lt;iframe :&quot;&lt;iframe -href=href=\"<header>&#x3a;",
+        "output": "onload&lt;iframe :&quot;&lt;iframe -href=href=\"<header>&#x3a;",
         "found": true
     },
     {
@@ -4311,8 +4311,8 @@
     },
     {
         "input": "PHNjcmlwdD4=onload(script&#x3a<a &lt;scripturl(base64,\n/url(-->",
-        "output": "PHNjcmlwdD4=(script&#x3a;<a &lt;scripturl(base64,\n/url(-->",
-        "found": true
+        "output": "PHNjcmlwdD4=onload(script&#x3a<a &lt;scripturl(base64,\n/url(-->",
+        "found": false
     },
     {
         "input": "/",
@@ -4526,7 +4526,7 @@
     },
     {
         "input": "x</script>\"onload<img>",
-        "output": "x\"<img>",
+        "output": "x\"onload<img>",
         "found": true
     },
     {
@@ -4756,8 +4756,8 @@
     },
     {
         "input": "onload<header>onerror=",
-        "output": "<header>onerror=",
-        "found": true
+        "output": "onload<header>onerror=",
+        "found": false
     },
     {
         "input": "&#x3a;java\\PHNjcmlwdD4=%00%3Cdocument.cookie",
@@ -4771,8 +4771,8 @@
     },
     {
         "input": "&lt;<img>'onclickalert(1)style=<header>>\t>",
-        "output": "&lt;<img>'alert&#40;1&#41;style=<header>>\t>",
-        "found": true
+        "output": "&lt;<img>'onclickalert(1)style=<header>>\t>",
+        "found": false
     },
     {
         "input": ":text/html<img (-",
@@ -5546,8 +5546,8 @@
     },
     {
         "input": "src=-->&lt;script&#x3a;&gt;text/html' \tonclickonload<img>onerror=&#58",
-        "output": "src=-->&lt;script&#x3a;&gt;text/html' \t<img>onerror=&#58;",
-        "found": true
+        "output": "src=-->&lt;script&#x3a;&gt;text/html' \tonclickonload<img>onerror=&#58",
+        "found": false
     },
     {
         "input": "href=><x:script>scriptjavabase64,:",
@@ -5966,7 +5966,7 @@
     },
     {
         "input": "onload%0c&#58<!--%3Cjavascript:base64,javasrc=1script<img>&lt;scripthref=",
-        "output": " &#58;&lt;!--%3Cjavascript:base64,javasrc=1script<img>&lt;scripthref=",
+        "output": "onload &#58;&lt;!--%3Cjavascript:base64,javasrc=1script<img>&lt;scripthref=",
         "found": true
     },
     {
@@ -7196,7 +7196,7 @@
     },
     {
         "input": "&#58onloadexpression( text/html&quot;<header>\t:)<svg%0c",
-        "output": "&#58; text/html&quot;<header>\t:)&lt;svg ",
+        "output": "&#58;onload text/html&quot;<header>\t:)&lt;svg ",
         "found": true
     },
     {
@@ -7566,8 +7566,8 @@
     },
     {
         "input": "onload<header>><header>'&#58:%0b\tstyle=href=data:",
-        "output": "<header>><header>'&#58;:\tstyle=href=data:",
-        "found": true
+        "output": "onload<header>><header>'&#58:%0b\tstyle=href=data:",
+        "found": false
     },
     {
         "input": "\\\\:)&#58/:%253C<iframe ",
@@ -8016,7 +8016,7 @@
     },
     {
         "input": "onloadshadowrootmode<header>base64,<img ",
-        "output": "shadowrootmode<header>base64,&lt;img ",
+        "output": "onloadshadowrootmode<header>base64,&lt;img ",
         "found": true
     },
     {
@@ -9126,8 +9126,8 @@
     },
     {
         "input": "%0c&quot;&#x3a<header>&#58onloadtext/html\t<header>",
-        "output": " &quot;&#x3a;<header>&#58;text/html\t<header>",
-        "found": true
+        "output": "%0c&quot;&#x3a<header>&#58onloadtext/html\t<header>",
+        "found": false
     },
     {
         "input": "document.cookie>onclickbase64,<img -<svg`:<a base64,&gt;",
@@ -9841,7 +9841,7 @@
     },
     {
         "input": "onclickdata:onclickPHNjcmlwdD4=text/html(%0cjavascript:&colon;<img>alert(1)%0c",
-        "output": "data:PHNjcmlwdD4=text/html( ;<img>alert&#40;1&#41; ",
+        "output": "onclickdata:onclickPHNjcmlwdD4=text/html( ;<img>alert&#40;1&#41; ",
         "found": true
     },
     {

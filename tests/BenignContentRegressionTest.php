@@ -74,6 +74,12 @@ final class BenignContentRegressionTest extends \PHPUnit\Framework\TestCase
             // was changed to '<img src="a.png" > b">' and reported
             'greater-than in img'   => ['<img src="a.png" alt="a > b"> <img src="b.png" alt=\'if (a > 0)\' title="x" />'],
             'greater-than in link'  => ['<a href="https://example.com/?q=a>b" title="x > y">link</a> <a title=">" href="/p">y</a>'],
+            // an event name in the text was removed, if there was any ">" behind it in the whole string (e.g. of a
+            // later tag), not only if the name was in a tag (test cases from the "a-sadr/anti-xss" fork)
+            'event word before tag' => ['<p>onend</p> onend <p>onend</p>'],
+            'event word in list'    => ['<ul><li>onend</li></ul>'],
+            'event word in prose'   => ['Click it (the onclick handler runs) <b>now</b>'],
+            'event word and code'   => ['Elements that support the onload event handler: <code>img</code>, <code>body</code>'],
         ];
     }
 
@@ -91,6 +97,33 @@ final class BenignContentRegressionTest extends \PHPUnit\Framework\TestCase
 
         static::assertSame($html, $antiXss->xss_clean($html));
         static::assertFalse($antiXss->isXssFound());
+    }
+
+    public function testEventNamesInATagOrAtTheEndAreStillRemoved()
+    {
+        foreach (
+            [
+                // in a tag (the next "<" / ">" behind the name is a ">"), also without a value
+                '<img src=x onerror>'                     => '<img >',
+                '<x onclick >'                            => '<x  >',
+                'text onclick > more'                     => 'text  > more',
+                'onclickonclick>'                         => '>',
+                '<b onclick title="a<b">x</b>'            => '<b  title="a&lt;b">x</b>',
+                // a quoted value can be an event name in other XML dialects (e.g. WML "<onevent type="ontimer">" or
+                // XLink 'xlink:actuate="onLoad"'), so it's still removed
+                '<img src="a.png" alt="onerror">'         => '<img src="a.png" alt="">',
+                // at the end of the string, the application could add an "=" (e.g. in a tag of a template)
+                '<p>x</p> onclick'                        => '<p>x</p> ',
+                // with an "=" or "(...)" behind it
+                '<p>x</p> onclick=alert(1) <b>y</b>'      => '<p>x</p> =alert&#40;1&#41; <b>y</b>',
+                '<p>x</p> onclick(alert(1)) <b>y</b>'     => '<p>x</p> (alert&#40;1&#41;) <b>y</b>',
+            ] as $html => $expected
+        ) {
+            $antiXss = new AntiXSS();
+
+            static::assertSame($expected, $antiXss->xss_clean($html), $html);
+            static::assertTrue($antiXss->isXssFound(), $html);
+        }
     }
 
     public function testRealXhtmlElementsWithPrefixAreStillEncoded()
