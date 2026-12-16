@@ -27,7 +27,7 @@
     "voku/portable-utf8": "dev-master#762dab4b11c08bcc7ad740f161652b2fa73490ef as 7.0.0"
   },
   "require-dev": {
-    "phpunit/phpunit": "~7.0 || ~8.0 || ~9.0 || ~10.0 || ~11.0 || ~12.0"
+    "phpunit/phpunit": "~13.0"
   },
   "autoload": {
     "psr-4": {
