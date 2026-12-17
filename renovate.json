@@ -3,9 +3,13 @@
         "config:recommended",
         ":preserveSemverRanges"
     ],
-    "packageRules": [{
+    "packageRules": [
+        {
+            "description": "PHPUnit 13 needs PHP >= 8.4, but anti-xss supports PHP >= 7.1; raise this cap when the minimum PHP version allows it",
             "matchPackageNames": [
-                "!phpunit/phpunit"
-            ]
-    }]
+                "phpunit/phpunit"
+            ],
+            "allowedVersions": "<13"
+        }
+    ]
 }
