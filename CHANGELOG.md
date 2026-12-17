@@ -1,6 +1,6 @@
 # Changelog
 
-### master (unreleased)
+### 4.2.0 (2026-12-17)
 
 - fix: an event name in the text (e.g. "onend" or "onload" as a word) is not removed and reported as XSS anymore just because there is a ">" somewhere behind it in the string (e.g. of a later tag): '<p>onend</p> onend <p>onend</p>' was changed to '<p>onend</p>  <p>onend</p>' and "the onload event handler: <code>img</code>" to "the  event handler: <code>img</code>"; the ">"-rule now only applies to a name in a tag (the next "<" or ">" behind it is a ">"), a name with an "=", "&equals;" or "(...)" behind it or at the end of the string is still removed, as is an event name as a quoted attribute value (e.g. 'alt="onerror"', because e.g. WML '<onevent type="ontimer">' and XLink 'xlink:actuate="onLoad"' use such values); thanks to the test cases of the "a-sadr/anti-xss" fork
 - tests: regenerate the differential corpus (27 of 2000 results changed, all an event name in the text in front of a "<", "found" changed from true to false for 11 of them, all reviewed; checked in Chromium also inside a tag and an attribute of a template: no event handler) and update the "xss_v3" fixture, add the fork's cases to "BenignContentRegressionTest" and "testEventNamesInATagOrAtTheEndAreStillRemoved()"
