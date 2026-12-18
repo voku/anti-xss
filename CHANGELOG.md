@@ -1,5 +1,9 @@
 # Changelog
 
+### 4.2.1 (2026-12-18)
+
+- fix: the Composer dist archive no longer ships "infection.json5.dist" and "phpunit9.xml"
+
 ### 4.2.0 (2026-12-17)
 
 ## **anti-xss 4.2 – What's changed?**

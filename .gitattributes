@@ -18,3 +18,5 @@
 /phpstan.neon export-ignore
 /phpunit.xml export-ignore
 /renovate.json export-ignore
+/infection.json5.dist export-ignore
+/phpunit9.xml export-ignore
