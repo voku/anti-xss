@@ -1062,7 +1062,11 @@ final class AntiXSS
         }
 
         $bytes = $cacheBytes['bytes'] + 100 + ($strClean === false ? 0 : \strlen($strClean));
-        if (\count($cache) < self::MAX_NESTED_CLEAN_CACHE_SIZE && $bytes <= $this->_cache_nested_clean_max_bytes) {
+        if (
+            \count($cache) < self::MAX_NESTED_CLEAN_CACHE_SIZE
+            &&
+            $bytes <= $this->_cache_nested_clean_max_bytes
+        ) {
             $cache[$cacheKey] = $strClean;
             $cacheBytes['bytes'] = $bytes;
         }
@@ -1150,13 +1154,23 @@ final class AntiXSS
             //       PHP validates the whole subject on every call (quadratic runtime)
             //
             // INFO: "$pos" is always valid here, because "$start < $lastGt"
+            //
+            // INFO: the 1st byte of a UTF-8 char tells its length:
+            //         0x00-0x7F  1 byte (ASCII)
+            //         0xC0-0xDF  2 bytes, e.g. "é"
+            //         0xE0-0xEF  3 bytes, e.g. "€"
+            //         0xF0-0xF7  4 bytes, e.g. "😀"
+            //       (0x80-0xBF is never a 1st byte. For invalid UTF-8 "preg_match()" returns false and not 0, so
+            //       it's still checked as a possible tag start: fail closed)
             $leadByte = \ord($str[$pos]);
             if ($leadByte < 0x80) {
+                // ASCII: only "<" + "A"-"Z" (0x41-0x5A) or "a"-"z" (0x61-0x7A) can be the start of a tag here
                 $charLength = 1;
                 if (!(($leadByte >= 0x41 && $leadByte <= 0x5A) || ($leadByte >= 0x61 && $leadByte <= 0x7A))) {
                     continue;
                 }
             } else {
+                // non-ASCII: get the whole char and check if it's a letter ("\p{L}", e.g. "<é...>")
                 if ($leadByte < 0xE0) {
                     $charLength = 2;
                 } elseif ($leadByte < 0xF0) {
@@ -1697,11 +1711,9 @@ final class AntiXSS
         $remove = \str_repeat('0', $count);
 
         // is a name still matched, if the name directly in front of it was replaced (see the "before"-part)?
-        $replacementAllowsNameBehind = (
-            $this->_replacement === ''
+        $replacementAllowsNameBehind = $this->_replacement === ''
             ||
-            \preg_match('#[^\p{L}@.!?>-]$#u', $this->_replacement) !== 0
-        );
+            \preg_match('#[^\p{L}@.!?>-]$#u', $this->_replacement) !== 0;
 
         // the first "<" or ">" after the current event name ("" for none): only a name in a tag ("onclick ... >",
         // the next angle bracket is ">") can be an attribute, not a name in the text ("onclick <p>" or "</p> onclick <p>")
@@ -1974,7 +1986,11 @@ final class AntiXSS
                     //       tag name (e.g. "&lt;scr&#105;pt&gt;", "&lt;&#x53;cript&gt;"), so the plain name is
                     //       only needed in the string, if there is no "&#"
                     $tagName = \strtolower($matchesTagName[1]);
-                    if (\stripos($str, $tagName) !== false || \strpos($str, '&#') !== false) {
+                    if (
+                        \stripos($str, $tagName) !== false
+                        ||
+                        \strpos($str, '&#') !== false
+                    ) {
                         $tagNameRegex = '';
                         foreach (\str_split($tagName) as $char) {
                             $charCode = \ord($char);
@@ -2477,7 +2493,11 @@ final class AntiXSS
         $this->_cache_evil_attributes_names = [];
         foreach ($this->_evil_attributes_regex as $attribute) {
             $attribute = \strtolower($attribute);
-            if ($attribute !== '' && \strspn($attribute, 'abcdefghijklmnopqrstuvwxyz0123456789:_-') === \strlen($attribute)) {
+            if (
+                $attribute !== ''
+                &&
+                \strspn($attribute, 'abcdefghijklmnopqrstuvwxyz0123456789:_-') === \strlen($attribute)
+            ) {
                 $this->_cache_evil_attributes_names[$attribute] = true;
             }
         }
@@ -2517,7 +2537,11 @@ final class AntiXSS
             return true;
         }
 
-        if (\stripos($value, 'script') !== false || \strpos($value, ':') !== false) {
+        if (
+            \stripos($value, 'script') !== false
+            ||
+            \strpos($value, ':') !== false
+        ) {
             return false;
         }
 
@@ -2692,8 +2716,10 @@ final class AntiXSS
     private function _isAsciiAlnumByte($byte)
     {
         return ($byte >= 'a' && $byte <= 'z')
-            || ($byte >= 'A' && $byte <= 'Z')
-            || ($byte >= '0' && $byte <= '9');
+            ||
+            ($byte >= 'A' && $byte <= 'Z')
+            ||
+            ($byte >= '0' && $byte <= '9');
     }
 
     /**
@@ -3116,7 +3142,19 @@ final class AntiXSS
                 $strBeforeScript = $str;
 
                 if (\stripos($str, 'script') !== false) {
-                    // INFO: US-ASCII: ¼ === <
+                    // Removes "<script ...>" (also "%3Cscript", "¼script", "<x:script") up to and including its ">".
+                    //
+                    //   (?:%3C|¼|<)                              the "<": plain, URL-encoded or "¼" (see below)
+                    //   \s*                                      optional whitespace, e.g. "< script>"
+                    //   (?:[\p{L}_](?:(?!¼)[\p{L}\p{N}_.-])*+:)? optional namespace prefix, e.g. "x:" in "<x:script>"
+                    //   script[^\p{L}@]+                         "script" + at least one non-letter ("<scripts>" is
+                    //                                            no match)
+                    //   (?:[^>]*)                                the rest of the tag ...
+                    //   (?:\s?/?(?:%3E|¾|>)|$)                   ... up to its ">" (plain, URL-encoded or "¾"), or
+                    //                                            the end of the string for an unclosed tag
+                    //
+                    // INFO: US-ASCII: ¼ === < and ¾ === > ("¼" is the byte 0xBC, without the 8th bit that's 0x3C,
+                    //       so a page that is decoded as 7-bit US-ASCII reads it as "<"; same for "¾" 0xBE -> ">")
                     //
                     // INFO: "(?!¼)" -> "¼" is a "\p{N}", but it also starts a tag: the prefix of one start must not
                     //       scan over the next start (otherwise "¼a¼a¼a..." is quadratic)
@@ -3129,15 +3167,44 @@ final class AntiXSS
                 }
 
                 if (\stripos($str, 'script') !== false) {
-                    // INFO: US-ASCII: ¼ === <
+                    // Second, looser pass: catches the starts of script tags with junk in front of the name, which the
+                    // regex above misses, e.g. "< / script>", "<____script >", "<%3Cx:script>", "¼¼_x:script¾".
+                    //
+                    //   (?:%3C|¼|<)                              the "<": plain, URL-encoded or "¼" (US-ASCII, see
+                    //                                            above)
+                    //   (?:(?!%3C)[^\p{L}@])*+                   the junk: any run of non-letters (incl. "/", "_",
+                    //                                            whitespace, "<" and "¼"), but it stops in front of
+                    //                                            a "%3C"
+                    //   (*SKIP)                                  see "Why (*SKIP) is safe" below
+                    //   (?:%3)?                                  for "<%3Cx:script>": the junk stops at the "%3C",
+                    //                                            the "C" is the first letter of the prefix "Cx:"
+                    //   (?:\p{L}(?:(?!¼)[\p{L}\p{N}_.-])*+:)?    optional namespace prefix, e.g. "x:" in "<x:script>"
+                    //   (?:script[^\p{L}@]+)                     "script" + at least one non-letter ("<scripts>" is
+                    //                                            no match)
+                    //   .*(?:%3E|¾|>)?                           see "Flag U" below
+                    //
+                    // INFO: Flag "U" (ungreedy) turns "+", "*" and "?" lazy (but not the possessive "*+"), so the
+                    //       match ends right behind "script" + ONE non-letter: the ".*(?:%3E|¾|>)?" at the end matches
+                    //       nothing (except for e.g. "</script>", where that one non-letter is the ">"). That's fine:
+                    //       the start of the tag is replaced, the rest of it is only text then, e.g.
+                    //       "<script >alert(1)" -> "{$this->_replacement}>alert(1)"
                     //
                     // INFO: the non-letters (incl. "/") are matched once (possessive) and the prefix starts with a
                     //       letter, because the leading "_" of a prefix are non-letters too (otherwise every "_" of
                     //       "<____..." starts a prefix that scans the rest of the run -> quadratic)
                     //
-                    // INFO: "(*SKIP)" -> what follows the non-letters is the same for a later "<" or "¼" inside of
-                    //       them; a "%3C" ends them, so that it stays a possible start ("(?:%3)?" is for
-                    //       "<%3Cx:script>")
+                    // INFO: Why (*SKIP) is safe (no bypass): if the match fails behind the "(*SKIP)", PCRE does not
+                    //       try again from the next char, but from the position of the "(*SKIP)" (the end of the
+                    //       junk). So the starts INSIDE of the junk are never tried. That's OK, because they can't
+                    //       match either: inside of the junk the only possible starts are a "<" or "¼" ("%3C" ends
+                    //       the junk), and from there the possessive junk run ends at the SAME position, so the rest
+                    //       of the regex sees the same chars and fails in the same way.
+                    //       e.g. "<<<<__script >": the first "<" already matches, and for "<<<<__x" no "<" can match.
+                    //
+                    // WARNING: this only holds as long as the junk part is possessive ("*+") and cannot contain a
+                    //          char that starts a match ("%3C"). If you change it, the starts inside of the junk
+                    //          are lost -> XSS bypass. Without "(*SKIP)" the regex finds the same matches, it's only
+                    //          slower (quadratic for "<____...<____..."), so compare both versions in a fuzz test.
                     $strTmp = \preg_replace(
                         '#(?:%3C|¼|<)(?:(?!%3C)[^\p{L}@])*+(*SKIP)(?:%3)?(?:\p{L}(?:(?!¼)[\p{L}\p{N}_.-])*+:)?(?:script[^\p{L}@]+).*(?:%3E|¾|>)?#iUus',
                         $this->_replacement,
@@ -3241,15 +3308,24 @@ final class AntiXSS
             //
             // INFO: the XML parser of an XHTML page ("application/xhtml+xml") also starts a tag at "<" + any other
             //       name start char (":", "_" or a non-ASCII char), e.g. '<é:p xmlns:é="..." ongesturestart="...">'
+            //
+            // So the char behind the "<" can start a tag, if it is:
+            //   0x41-0x5A  "A"-"Z"
+            //   0x61-0x7A  "a"-"z"
+            //   0x3A       ":"
+            //   0x5F       "_"
+            //   >= 0x80    the 1st byte of a multibyte UTF-8 char (e.g. "é"); not checked if it's a letter: a start
+            //              too much only costs time, a start too little is a bypass
+            // Everything else ("<" + whitespace, digit, "/", "!", ...) is no start tag -> next "<".
             $byte = \ord($str[$pos]);
             if (
-                !(($byte >= 0x41 && $byte <= 0x5A) || ($byte >= 0x61 && $byte <= 0x7A))
+                !(($byte >= 0x41 && $byte <= 0x5A) || ($byte >= 0x61 && $byte <= 0x7A)) // no ASCII letter
                 &&
-                $byte !== 0x3A
+                $byte !== 0x3A // no ":"
                 &&
-                $byte !== 0x5F
+                $byte !== 0x5F // no "_"
                 &&
-                $byte < 0x80
+                $byte < 0x80 // no non-ASCII char (UTF-8 multibyte)
             ) {
                 continue;
             }
@@ -3577,6 +3653,18 @@ final class AntiXSS
                 //       next "<" in front of the same ">" (it reads a part of the same chars), so the search goes on
                 //       behind them; otherwise every "<" of a long tag without ">" read the rest of it again
                 //       (quadratic runtime with the PCRE of PHP < 7.3, e.g. for "<iframe <title=style=&aa<title=...")
+                //
+                //       How it works: this 2nd alternative is only tried when the 1st one failed at this "<". It
+                //       reads up to the next ">" ("[^>]*+"), "(*SKIP)" marks that position and "(*FAIL)" makes the
+                //       match fail on purpose: so it never matches anything, it only tells PCRE "go on from here".
+                //
+                //       Why that's safe (no bypass): a match from a later "<" (in front of the same ">") is also a
+                //       match from this "<", because "<[^>]+?" can read over that later "<" ("[^>]" includes "<").
+                //       So the 1st alternative already found every match a skipped "<" could have. ("\G" can't
+                //       point into the skipped part either, it's always the end of the last match.)
+                //
+                // WARNING: this only holds as long as the 1st alternative starts with "<[^>]..." (it can read over
+                //          every "<" up to the ">"). If it gets a char class without "<", skipped starts are lost.
                 $tmp = \preg_replace(
                     '/(\G(?!^)[^>]*?|<[^>]+?)(?<!\p{L})(?:style\s*+=\s*+)++' . $quoted . '(?:\s*+=\s*+' . $quoted . ')*+|<[^>]*+(*SKIP)(*FAIL)/iu',
                     '$1' . $this->_replacement,
@@ -3950,6 +4038,21 @@ final class AntiXSS
                 // INFO: "(*SKIP)" continues behind that ">", a lookahead would scan from every "<![" to the
                 //       next ">" again (quadratic for e.g. "<![<![<![ ... >")
                 //
+                //       How it works: "<!\[[^>]*+>(*SKIP)(*FAIL)" reads "<![" up to the next ">", then "(*FAIL)"
+                //       drops the match (so it's not passed to the callback = not encoded) and "(*SKIP)" makes
+                //       PCRE go on behind that ">". So everything in "<![ ... >" is left as it is.
+                //
+                //       Why that's safe (no bypass), e.g. for "<![ <img src=x onerror=...>": the skipped part ends
+                //       at the FIRST ">", the same as for the browser:
+                //       - HTML: "<![" starts a "bogus comment", which ends at the first ">", so a tag inside of it
+                //         is only comment text
+                //       - SVG / MathML: "<![CDATA[" is text up to "]]>", so it ends at the same or a later ">"
+                //         than the skipped part; everything skipped is text, and all after the first ">" is still
+                //         checked here
+                //
+                // WARNING: don't let the skipped part go further than the first ">" (e.g. up to "]]>"), otherwise
+                //          a tag behind that ">" is markup for the HTML parser, but never checked here.
+                //
                 // INFO: a "<" + whitespace is always text for the HTML tokenizer (only a "<" + ASCII letter, "/",
                 //       "!" or "?" starts markup), so it's no tag here: otherwise e.g. "a < (b)" was encoded and
                 //       reported as XSS, and in "<p>1 < 2</p><b>x</b>" the "<" of every following tag was encoded
@@ -4149,7 +4252,11 @@ final class AntiXSS
                             // "before attribute value state"
                             ++$i;
                             $i += \strspn($str, $whitespace, $i);
-                            if ($i < $length && ($str[$i] === '"' || $str[$i] === '\'')) {
+                            if (
+                                $i < $length
+                                &&
+                                ($str[$i] === '"' || $str[$i] === '\'')
+                            ) {
                                 // "attribute value (double-quoted / single-quoted) state": a ">" is a part of the value
                                 $closingQuote = \strpos($str, $str[$i], $i + 1);
                                 $i = $closingQuote === false ? $length : $closingQuote + 1;
