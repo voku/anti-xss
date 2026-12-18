@@ -1062,7 +1062,11 @@ final class AntiXSS
         }
 
         $bytes = $cacheBytes['bytes'] + 100 + ($strClean === false ? 0 : \strlen($strClean));
-        if (\count($cache) < self::MAX_NESTED_CLEAN_CACHE_SIZE && $bytes <= $this->_cache_nested_clean_max_bytes) {
+        if (
+            \count($cache) < self::MAX_NESTED_CLEAN_CACHE_SIZE
+            &&
+            $bytes <= $this->_cache_nested_clean_max_bytes
+        ) {
             $cache[$cacheKey] = $strClean;
             $cacheBytes['bytes'] = $bytes;
         }
@@ -1707,11 +1711,9 @@ final class AntiXSS
         $remove = \str_repeat('0', $count);
 
         // is a name still matched, if the name directly in front of it was replaced (see the "before"-part)?
-        $replacementAllowsNameBehind = (
-            $this->_replacement === ''
+        $replacementAllowsNameBehind = $this->_replacement === ''
             ||
-            \preg_match('#[^\p{L}@.!?>-]$#u', $this->_replacement) !== 0
-        );
+            \preg_match('#[^\p{L}@.!?>-]$#u', $this->_replacement) !== 0;
 
         // the first "<" or ">" after the current event name ("" for none): only a name in a tag ("onclick ... >",
         // the next angle bracket is ">") can be an attribute, not a name in the text ("onclick <p>" or "</p> onclick <p>")
@@ -1984,7 +1986,11 @@ final class AntiXSS
                     //       tag name (e.g. "&lt;scr&#105;pt&gt;", "&lt;&#x53;cript&gt;"), so the plain name is
                     //       only needed in the string, if there is no "&#"
                     $tagName = \strtolower($matchesTagName[1]);
-                    if (\stripos($str, $tagName) !== false || \strpos($str, '&#') !== false) {
+                    if (
+                        \stripos($str, $tagName) !== false
+                        ||
+                        \strpos($str, '&#') !== false
+                    ) {
                         $tagNameRegex = '';
                         foreach (\str_split($tagName) as $char) {
                             $charCode = \ord($char);
@@ -2487,7 +2493,11 @@ final class AntiXSS
         $this->_cache_evil_attributes_names = [];
         foreach ($this->_evil_attributes_regex as $attribute) {
             $attribute = \strtolower($attribute);
-            if ($attribute !== '' && \strspn($attribute, 'abcdefghijklmnopqrstuvwxyz0123456789:_-') === \strlen($attribute)) {
+            if (
+                $attribute !== ''
+                &&
+                \strspn($attribute, 'abcdefghijklmnopqrstuvwxyz0123456789:_-') === \strlen($attribute)
+            ) {
                 $this->_cache_evil_attributes_names[$attribute] = true;
             }
         }
@@ -2527,7 +2537,11 @@ final class AntiXSS
             return true;
         }
 
-        if (\stripos($value, 'script') !== false || \strpos($value, ':') !== false) {
+        if (
+            \stripos($value, 'script') !== false
+            ||
+            \strpos($value, ':') !== false
+        ) {
             return false;
         }
 
@@ -2702,8 +2716,10 @@ final class AntiXSS
     private function _isAsciiAlnumByte($byte)
     {
         return ($byte >= 'a' && $byte <= 'z')
-            || ($byte >= 'A' && $byte <= 'Z')
-            || ($byte >= '0' && $byte <= '9');
+            ||
+            ($byte >= 'A' && $byte <= 'Z')
+            ||
+            ($byte >= '0' && $byte <= '9');
     }
 
     /**
@@ -4236,7 +4252,11 @@ final class AntiXSS
                             // "before attribute value state"
                             ++$i;
                             $i += \strspn($str, $whitespace, $i);
-                            if ($i < $length && ($str[$i] === '"' || $str[$i] === '\'')) {
+                            if (
+                                $i < $length
+                                &&
+                                ($str[$i] === '"' || $str[$i] === '\'')
+                            ) {
                                 // "attribute value (double-quoted / single-quoted) state": a ">" is a part of the value
                                 $closingQuote = \strpos($str, $str[$i], $i + 1);
                                 $i = $closingQuote === false ? $length : $closingQuote + 1;
