@@ -1,5 +1,9 @@
 # Changelog
 
+### Unreleased
+
+- fix: "setKeepPreAndCodeTagContent(true)" preserves only the text of "pre" and "code" blocks: a block with a tag or an attribute that the filter would change, and all blocks behind malformed html, are now sanitized as usual (this option is disabled by default)
+
 ### 4.2.1 (2026-12-18)
 
 - fix: the Composer dist archive no longer ships "infection.json5.dist" and "phpunit9.xml"

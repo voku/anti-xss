@@ -3067,6 +3067,120 @@ nodeValue+outerHTML>/*click me', $str);
         static::assertTrue($antiXss->isXssFound());
     }
 
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function provideHarmlessPreAndCodeTagContent(): array
+    {
+        return [
+            'highlighted code'      => ['<pre><code class="language-js"><span class="hljs-keyword">return</span> <b>eval</b>(document.cookie) + alert(1);</code></pre>'],
+            'attributes'            => ['<pre class="a" data-line=\'1,2\' tabindex=0 hidden><a name="l1"href="#l1" title="a > b">1</a> eval(1)<br/><img src="x.png" alt="" /></pre>'],
+            'nested'                => ['<code>eval(1) <pre>eval(2)</pre> <code>eval(3)</code></code>'],
+            'not nested correctly'  => ['<pre>eval(1) <code>eval(2) </pre> foo </code>'],
+            'upper case'            => ['<PRE CLASS="a">eval(1)</PRE >'],
+            'lines'                 => ["<pre\n\tclass = \"a\"\n>\neval(1)\r\n</pre\n>"],
+            'text with "<" and ">"' => ['<pre>if (1 < 2 && 5 > 4) { eval(1); }</pre>'],
+            'encoded html'          => ['<pre>&lt;a href="javascript:alert(1)" onclick=\'eval(1)\'&gt;</pre>'],
+            'multibyte'             => ['<pre title="ä">ö eval(1) 中</pre>'],
+            'after other html'      => ['<h1 class="a">a < b</h1><p title="pre>">foo<br></p><hr/> <code>eval(1)</code>'],
+            'after an open pre'     => ['<pre>foo <code>eval(1)</code> bar'],
+        ];
+    }
+
+    /**
+     * @dataProvider provideHarmlessPreAndCodeTagContent
+     *
+     * @param string $content
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('provideHarmlessPreAndCodeTagContent')]
+    public function testHarmlessPreAndCodeTagContentCanBePreserved(string $content)
+    {
+        $antiXss = (new AntiXSS())->setKeepPreAndCodeTagContent(true);
+
+        static::assertSame($content, $antiXss->xss_clean($content));
+        static::assertFalse($antiXss->isXssFound());
+    }
+
+    public function testOnlyHarmlessPreAndCodeTagContentIsPreserved()
+    {
+        $antiXss = (new AntiXSS())->setKeepPreAndCodeTagContent(true);
+
+        // the rest of the string is sanitized
+        static::assertSame(
+            'eval&#40;1&#41; <pre>eval(2)</pre> eval&#40;3&#41; <code>eval(4)</code> eval&#40;5&#41;',
+            $antiXss->xss_clean('eval(1) <pre>eval(2)</pre> eval(3) <code>eval(4)</code> eval(5)')
+        );
+        static::assertSame(
+            '&lt;!DOCTYPE html>&lt;!-- foo --&gt;<pre>a.innerHTML = eval(1)</pre>',
+            $antiXss->xss_clean('<!DOCTYPE html><!-- foo --><pre>a.innerHTML = eval(1)</pre>')
+        );
+
+        // a block with XSS does not change the blocks behind it
+        static::assertSame(
+            '<pre>&lt;style&gt;a{b:alert&#40;1&#41;)}&lt;/style&gt;</pre> <pre>eval(2)</pre>',
+            $antiXss->xss_clean('<pre><style>a{b:expression(alert(1))}</style></pre> <pre>eval(2)</pre>')
+        );
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function provideXssInPreAndCodeTags(): array
+    {
+        return [
+            'link'                       => ['<pre>eval(1) <area href=javascript:alert(1)></pre>', '<pre>eval(1) <area href=(1)></pre>'],
+            'link in "code"'             => ['<code>eval(1) <area href=javascript:alert(1)></code>', '<code>eval(1) <area href=(1)></code>'],
+            'link, upper case'           => ['<PRE>eval(1) <AREA HREF=JAVASCRIPT:alert(1)></PRE>', '<PRE>eval(1) <AREA HREF=(1)></PRE>'],
+            'link, encoded'              => ['<pre>eval(1) <area href=j&#97;vascript&colon;alert(1)></pre>', '<pre>eval(1) <area href=(1)></pre>'],
+            'link, last tag'             => ['<pre class="a">eval(1) <b title="b">c</b> <area class="d" href=javascript:alert(1)></pre>', '<pre class="a">eval(1) <b title="b">c</b> <area class="d" href=(1)></pre>'],
+            'link, quote in the value'   => ['<pre>eval(1) <area title="x>" href=javascript:alert(1)></pre>', '<pre>eval(1) <area title="x>" href=(1)></pre>'],
+            'link, broken quotes'        => ['<pre>eval(1) <area x"title=" href=javascript:alert(1) z=" ></pre>', '<pre>eval&#40;1&#41; <area x"title=" href=(1) z=" ></pre>'],
+            'attribute of the start tag' => ['<pre href=javascript:alert(1)>eval(1)</pre>', '<pre href=(1)>eval(1)</pre>'],
+            'after a comment'            => ['<!-- <pre> --> <area href=javascript:alert(1)> <!-- </pre> -->', '&lt;!-- <pre> --&gt; <area href=(1)> &lt;!-- </pre> --&gt;'],
+
+            // no blocks: the browser reads the tags as part of an attribute
+            'in an attribute'            => ['<area title="<pre>" href=javascript:alert(1) x="</pre>">', '<area title="&lt;pre>" href=(1) x="</pre>">'],
+            'in an attribute, quotes'    => ['<b x"y="<pre>" title=\'eval(1)\' z="</pre>">', '<b x"y="&lt;pre>" title=\'eval&#40;1&#41;\' z="</pre>">'],
+            'in an attribute, comment'   => ['<!-- > <a x="--><area title=\'"><pre>\' href=javascript:alert(1) x=\'</pre>\'>', '&lt;!-- > <a x="-->&lt;area title=\'"><pre>\' href=(1) x=\'</pre>\'>'],
+            'in an attribute, title'     => ['<title><a x="</title><area title=\'"><pre>\' href=javascript:alert(1) x=\'</pre>\'>', '&lt;title&gt;<a x="&lt;/title&gt;&lt;area title=\'"><pre>\' href=(1) x=\'</pre>\'>'],
+            'in an attribute, "<?"'      => ['<? <a x="?><area title=\'"><pre>\' href=javascript:alert(1) x=\'</pre>\'>', '&lt;? <a x="?&gt;&lt;area title=\'"><pre>\' href=(1) x=\'</pre>\'>'],
+            'not closed'                 => ['<pre>eval(1) <b title="</pre>">x</b>', '<pre>eval&#40;1&#41; <b title="&lt;/pre>">x</b>'],
+        ];
+    }
+
+    /**
+     * @dataProvider provideXssInPreAndCodeTags
+     *
+     * @param string $content
+     * @param string $expected
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('provideXssInPreAndCodeTags')]
+    public function testXssInPreAndCodeTagsIsNotPreserved(string $content, string $expected)
+    {
+        $antiXss = (new AntiXSS())->setKeepPreAndCodeTagContent(true);
+
+        static::assertSame($expected, $antiXss->xss_clean($content));
+        static::assertTrue($antiXss->isXssFound());
+
+        // another block in front of it is still preserved
+        static::assertSame('<pre>eval(2)</pre>' . $expected, $antiXss->xss_clean('<pre>eval(2)</pre>' . $content));
+    }
+
+    public function testStyleContentInPreAndCodeTagsIsNotPreserved()
+    {
+        $antiXss = (new AntiXSS())->setKeepPreAndCodeTagContent(true)->removeEvilHtmlTags(['style']);
+
+        static::assertSame(
+            '<pre>eval(1) <style class="a">a{color:red}</style></pre>',
+            $antiXss->xss_clean('<pre>eval(1) <style class="a">a{color:red}</style></pre>')
+        );
+        static::assertSame(
+            (new AntiXSS())->removeEvilHtmlTags(['style'])->xss_clean('<pre><style>a{b:expression(alert(1))}</style></pre>'),
+            $antiXss->xss_clean('<pre><style>a{b:expression(alert(1))}</style></pre>')
+        );
+        static::assertTrue($antiXss->isXssFound());
+    }
+
     public function testNestedCleanOfAttributeValuesIsNotRepeatedOnEveryPass()
     {
         // only one escape step of "%25u0025...u0041" is decoded per pass, and every pass cleaned the (unchanged)
