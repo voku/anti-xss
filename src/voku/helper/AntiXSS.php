@@ -1398,6 +1398,11 @@ final class AntiXSS
     }
 
     /**
+     * Process the string with the callback, but keep "pre" and "code" blocks (if this option is enabled).
+     *
+     * A block is only kept, if every browser reads its text as text and if the callback does not change any of the tags
+     * (with all attributes) in the block, otherwise it is processed like the rest of the string.
+     *
      * @param string   $str
      * @param callable $callback
      *
@@ -1405,7 +1410,7 @@ final class AntiXSS
      */
     private function _do_callback_outside_of_pre_and_code_tags($str, callable $callback)
     {
-        static $REGEX_FOR_PRE_CODE_HTML = '/<(pre|code)\b(?:[^>"\']+|"[^"]*"|\'[^\']*\')*>.*?<\/\1>/is';
+        static $REGEX_NEXT_PRE_CODE_TAG = null;
 
         if ($this->_keep_pre_and_code_tag_content !== true) {
             return $callback($str);
@@ -1419,31 +1424,70 @@ final class AntiXSS
             return $callback($str);
         }
 
+        if ($REGEX_NEXT_PRE_CODE_TAG === null) {
+            // INFO: "\G" and only html that is read in the same way by every browser: everything behind e.g. a tag with
+            //       broken quotes can be an attribute value or a tag, so no block behind it is kept
+            $attributes = '(?:(?:[ \t\r\n\f]++|(?<=["\']))[^ \t\r\n\f"\'<>/=]++(?:[ \t\r\n\f]*+=[ \t\r\n\f]*+(?:"[^"]*+"|\'[^\']*+\'|[^ \t\r\n\f"\'<>=`]++))?+)*+[ \t\r\n\f]*+/?+>';
+            $textOnlyTags = '(?:iframe|noembed|noframes|noscript|script|style|textarea|title|xmp)';
+            $REGEX_NEXT_PRE_CODE_TAG = '~\G(?:(?!</?(?:pre|code)[ \t\r\n\f/>])(?:'
+                . '[^<]++|<(?![a-z/!?_:\x80-\xFF])' // text
+                . '|<!(?:doctype[^<>]*+|--[^<>]*+(?<=--))>' // doctype, comment
+                . '|<(?<textOnlyTag>' . $textOnlyTags . ')' . $attributes . '[^<]*+</\k<textOnlyTag>[ \t\r\n\f]*+>' // the browser does not read tags in these tags
+                . '|<(?!' . $textOnlyTags . '[ \t\r\n\f/>])[a-z][a-z0-9_:.-]*+' . $attributes // start tag
+                . '|</[a-z][a-z0-9_:.-]*+[ \t\r\n\f]*+>' // end tag
+                . '))*+(?<tag><(?<tagName>pre|code)' . $attributes . '|</(?<endTagName>pre|code)[ \t\r\n\f]*+>)~i';
+        }
+
+        // find the start and the end of all blocks
+        $blocks = [];
+        $openTags = [];
+        $offset = 0;
+        while (\preg_match($REGEX_NEXT_PRE_CODE_TAG, $str, $matches, \PREG_OFFSET_CAPTURE, $offset) === 1) {
+            $offset += \strlen($matches[0][0]);
+
+            if (!isset($matches['endTagName'])) {
+                $openTags += [\strtolower($matches['tagName'][0]) => $matches['tag'][1]];
+
+                continue;
+            }
+
+            $start = $openTags[\strtolower($matches['endTagName'][0])] ?? null;
+            if ($start === null) {
+                continue;
+            }
+
+            // this block also contains all blocks and open tags behind its start
+            foreach ($openTags as $tagName => $openTagStart) {
+                if ($openTagStart >= $start) {
+                    unset($openTags[$tagName]);
+                }
+            }
+            while ($blocks !== [] && $blocks[\count($blocks) - 1][0] > $start) {
+                \array_pop($blocks);
+            }
+            $blocks[] = [$start, $offset];
+        }
+
         $result = '';
         $offset = 0;
+        foreach ($blocks as list($start, $end)) {
+            $block = (string) \substr($str, $start, $end - $start);
 
-        while (
-            \preg_match($REGEX_FOR_PRE_CODE_HTML, $str, $matches, PREG_OFFSET_CAPTURE, $offset) === 1
-        ) {
-            $match = $matches[0][0];
-            $start = $matches[0][1];
+            // INFO: also the content of "script" and "style", because the browser does not read it as text
+            if (\preg_match_all('~<(?=[a-z])((?:script|style)(?=[ \t\r\n\f/>]))?+(?:[^"\'>]++|"[^"]*+"|\'[^\']*+\')*+>(?(1)[^<]*+)~i', $block, $matches) === false) {
+                break;
+            }
 
-            $result .= $callback((string) \substr($str, $offset, $start - $offset));
-            $result .= $match;
-            $offset = $start + \strlen($match);
+            $tags = \implode('', $matches[0]);
+            if ($tags !== $callback($tags)) {
+                continue;
+            }
+
+            $result .= $callback((string) \substr($str, $offset, $start - $offset)) . $block;
+            $offset = $end;
         }
 
-        if ($offset === 0) {
-            return $callback($str);
-        }
-
-        $remaining = (string) \substr($str, $offset);
-
-        if ($remaining === '') {
-            return $result;
-        }
-
-        return $result . $callback($remaining);
+        return $result . $callback((string) \substr($str, $offset));
     }
 
     /**
@@ -4993,6 +5037,9 @@ final class AntiXSS
      * <p>
      * <br />
      * WARNING: Enable this only if you explicitly want literal code-like text in "pre" / "code" blocks to remain untouched.
+     * <br />
+     * Only text is preserved: a block with a tag or an attribute that the filter would change, and all blocks behind malformed
+     * html (e.g. a tag with broken quotes), are sanitized as usual. Use the output only as html content, not in an attribute.
      * </p>
      *
      * @param bool $bool
