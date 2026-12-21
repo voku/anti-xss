@@ -1438,7 +1438,7 @@ final class AntiXSS
                 . '))*+(?<tag><(?<tagName>pre|code)' . $attributes . '|</(?<endTagName>pre|code)[ \t\r\n\f]*+>)~i';
         }
 
-        // find the start and the end of all blocks
+        // find all blocks: start => end
         $blocks = [];
         $openTags = [];
         $offset = 0;
@@ -1462,15 +1462,15 @@ final class AntiXSS
                     unset($openTags[$tagName]);
                 }
             }
-            while ($blocks !== [] && $blocks[\count($blocks) - 1][0] > $start) {
+            while (\end($blocks) !== false && \key($blocks) > $start) {
                 \array_pop($blocks);
             }
-            $blocks[] = [$start, $offset];
+            $blocks[$start] = $offset;
         }
 
         $result = '';
         $offset = 0;
-        foreach ($blocks as list($start, $end)) {
+        foreach ($blocks as $start => $end) {
             $block = (string) \substr($str, $start, $end - $start);
 
             // INFO: also the content of "script" and "style", because the browser does not read it as text
