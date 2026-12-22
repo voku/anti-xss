@@ -928,6 +928,56 @@ final class AntiXSS
             //       name (or unquoted value) is a new start, that reads the rest of it (quadratic runtime without PCRE-JIT)
             $matchesTmp = $this->_find_quoted_attribute_values($str, $strMasked, $quotedAttributes);
 
+            // The encoded unquoted values are quoted first (the browser reads the same values), if one of them contains
+            // something that could end it after the decoding, so that they are cleaned like the other values below,
+            // otherwise e.g. a decoded "&#32;" ends the value and the rest of it becomes new attributes of the tag.
+            //
+            // INFO: that's all but visible ASCII chars (e.g. U+00A0 and U+3000 are replaced by a space), the quotes and
+            //       ">", the "=" (the next attribute can be taken for its value), the "+" of a UTF-7 sequence and the
+            //       "\" of e.g. "\u0020"
+            //
+            // INFO: not if there is a quoted string in it, e.g. '<area href=d&#97;ta:...#x=\'y\'>' (see below), and not if
+            //       the tag has another quoted value (e.g. of the name "a&#9;"): the "=" can be in that value
+            if (
+                $matchesTmp !== null
+                &&
+                \preg_match('/=[\t\n\f\r ]*+["\']/', $strMasked) === 0
+            ) {
+                $needQuotes = false;
+                $strQuoted = \preg_replace_callback(
+                    '/(?:[\t\n\f\r \/]|' . self::PLACEHOLDER_QUOTED_ATTRIBUTE . ')[^\t\n\f\r >\/="\'&%]++[\t\n\f\r ]*+=[\t\n\f\r ]*+\K[^\t\n\f\r >"\'][^\t\n\f\r >]*+/',
+                    function ($matches) use (&$needQuotes) {
+                        if (
+                            \preg_match('/[^!-~]|[&%\\\\]/', $matches[0]) === 0
+                            ||
+                            \strpos($matches[0], self::PLACEHOLDER_QUOTED_ATTRIBUTE) !== false
+                        ) {
+                            return $matches[0];
+                        }
+
+                        if ($needQuotes === false) {
+                            $value = \str_replace(['&lt;', '&gt;'], '', $matches[0]);
+                            $value = $this->_entity_decode($this->_failClosedVendorCall([UTF8::class, 'rawurldecode'], $value));
+                            $needQuotes = \preg_match('/[^!-~]/', $matches[0] . $value) !== 0
+                                || \preg_match_all('/["\'>=+\\\\]/', $value) > \preg_match_all('/["\'>=+\\\\]/', $matches[0]);
+                        }
+
+                        return '"' . \str_replace('"', '&quot;', $matches[0]) . '"';
+                    },
+                    $strMasked
+                );
+
+                if ($strQuoted === null) {
+                    $matchesTmp = null;
+                } elseif ($needQuotes) {
+                    $strQuoted = self::_unmask_quoted_attributes($strQuoted, $quotedAttributes, $matchesTmp);
+                    if ($strQuoted !== null) {
+                        $str = $strQuoted;
+                        $matchesTmp = $this->_find_quoted_attribute_values($str, $strMasked, $quotedAttributes);
+                    }
+                }
+            }
+
             if ($matchesTmp === null) {
                 // PCRE failed: fail closed (the attributes behind the failure were not collected, so the whole tag is
                 // decoded below, like a tag without quoted attributes)
@@ -960,17 +1010,14 @@ final class AntiXSS
                         $strMasked
                     );
 
-                    $parts = \explode(self::PLACEHOLDER_QUOTED_ATTRIBUTE, $strMasked);
-                    if (\count($parts) !== \count($quotedAttributes) + 1) {
+                    $strUnmasked = self::_unmask_quoted_attributes($strMasked, $quotedAttributes, $matchesTmp);
+                    if ($strUnmasked === null) {
                         $this->_xss_found = true;
 
                         $needProtection = true;
                         $matchesTmp = [];
                     } else {
-                        $str = $parts[0];
-                        foreach ($quotedAttributes as $i => $quotedAttribute) {
-                            $str .= self::_quoted_attribute_from_key($quotedAttribute, $matchesTmp[$quotedAttribute]) . $parts[$i + 1];
-                        }
+                        $str = $strUnmasked;
                     }
                 }
 
@@ -995,6 +1042,14 @@ final class AntiXSS
                             $urlPartClean = \str_replace(['&lt;', '&gt;'], [self::PLACEHOLDER_LT, self::PLACEHOLDER_GT], $urlPartClean);
                             $urlPartClean = $this->_failClosedVendorCall([UTF8::class, 'rawurldecode'], $urlPartClean);
                             $urlPartClean = \str_replace([self::PLACEHOLDER_LT, self::PLACEHOLDER_GT], ['&lt;', '&gt;'], $urlPartClean);
+
+                            // INFO: the value is still a value: escape the chars again that were encoded in it, otherwise
+                            //       e.g. a decoded "&quot;" ends it and the rest of it becomes new attributes of the tag
+                            foreach (['"' => '&quot;', '\'' => '&#039;', '<' => '&lt;', '>' => '&gt;'] as $char => $charEscaped) {
+                                if (\strpos($attr, $char) === false) {
+                                    $urlPartClean = \str_replace($char, $charEscaped, $urlPartClean);
+                                }
+                            }
 
                             $str = \str_ireplace($attr, $urlPartClean, $str);
                         }
@@ -2203,7 +2258,7 @@ final class AntiXSS
 
         if (\strpos($str, '=') !== false) {
             // INFO: "(?<!\s)" + "(?<![\p{L}...])" -> see "_decode_entity()", the same for the whitespace before the name
-            $matchesTmp = $this->_find_quoted_attributes('(?<!\s)\s*(?<![\p{L}\d_\-\[\]])[\p{L}\d_\-\[\]]+\s*=\s*(?:(["\'])(?:[^\1]*?)\\1|\\\"(?:[^"]*?)\\\")', $str);
+            $matchesTmp = $this->_find_quoted_attributes('(?<!\s)\s*(?<![\p{L}\d_\-\[\]])[\p{L}\d_\-\[\]]++[)$]?+\s*=\s*(?:(["\'])(?:[^\1]*?)\\1|\\\"(?:[^"]*?)\\\")', $str);
             if ($matchesTmp === null) {
                 // PCRE failed: fail closed, the whole string is checked by the caller
                 return $str;
@@ -2247,9 +2302,11 @@ final class AntiXSS
         // INFO: see "_find_quoted_attributes()"
         static $REGEX_NO_QUOTED_VALUE_LEFT = '\G[^"\']*+(?:"[^"\']*+\'?+|\'[^"\']*+"?+)?+[^"\']*+\z(*COMMIT)(*FAIL)';
 
-        // INFO: "(?<![\p{L}...])" -> see "_decode_entity()"; "[^\1]" is any char but "\x01" (not the quote), so
-        //       the value ends at the first quote of its kind
-        static $REGEX_ATTRIBUTE = '(?<head>[?|&]?(?<![\p{L}\d_\-\[\]])[\p{L}\d_\-\[\]]+\s*=\s*(?<quote>["\']))(?<value>[^\1]*?)\k<quote>';
+        // INFO: "(?<![\p{L}...])" -> see "_decode_entity()"; "[)$]" -> names of template languages, e.g. "(name)", "name$"
+        //
+        // INFO: the value ends at the first quote of its kind; all parts are read possessive (no ".*?"), otherwise
+        //       PCRE fails for a value with more chars than "pcre.backtrack_limit"
+        static $REGEX_ATTRIBUTE = '(?<head>[?|&]?(?<![\p{L}\d_\-\[\]])[\p{L}\d_\-\[\]]++[)$]?+\s*+=\s*+(?<quote>["\']))(?<value>(?(?<=")[^"\x01]*+|[^\'\x01]*+))\k<quote>';
 
         $matchesTmp = [];
         $quotedAttributes = [];
@@ -2299,6 +2356,31 @@ final class AntiXSS
         $head = (string) \substr($key, 1, -32);
 
         return $head . $value . \substr($head, -1);
+    }
+
+    /**
+     * Put the quoted attributes back into the string from "_find_quoted_attribute_values()".
+     *
+     * @param string                $strMasked
+     * @param string[]              $quotedAttributes <p>The key of every attribute, in order.</p>
+     * @param array<string, string> $values           <p>The values by key.</p>
+     *
+     * @return string|null
+     *                     <p>null, if the string has another number of placeholders</p>
+     */
+    private static function _unmask_quoted_attributes($strMasked, array $quotedAttributes, array $values)
+    {
+        $parts = \explode(self::PLACEHOLDER_QUOTED_ATTRIBUTE, $strMasked);
+        if (\count($parts) !== \count($quotedAttributes) + 1) {
+            return null;
+        }
+
+        $str = $parts[0];
+        foreach ($quotedAttributes as $i => $quotedAttribute) {
+            $str .= self::_quoted_attribute_from_key($quotedAttribute, $values[$quotedAttribute]) . $parts[$i + 1];
+        }
+
+        return $str;
     }
 
     /**
@@ -2626,16 +2708,49 @@ final class AntiXSS
             return (string) $match[0];
         }
 
-        $replacer = $this->_filter_attributes($match[1]);
+        // The quoted values of the other attributes are only text here, otherwise e.g. a "href=" or "data:" in a "title"
+        // is taken for a part of the link and quotes are added or removed in the middle of the tag. So they are replaced
+        // by placeholders in this method.
+        //
+        // INFO: the regex reads the attributes like the HTML tokenizer (so a real "$search" is never a part of another
+        //       value), and it stops at a quote without an end. A value with a "<" or ">" is not replaced: it can be the
+        //       start of the real tag, if the browser does not see a tag at this "<a", e.g. '<p title=\'<a x="\'><a ...'
+        $attributes = $match[1];
+        $otherValues = [];
+        if (
+            $attributes !== ''
+            &&
+            \strpbrk((string) \strstr($match[0], $attributes, true), '="\'') === false
+        ) {
+            $attributes = \preg_replace_callback(
+                '/(=[^\t\n\f\r \/>=]*+|[^\t\n\f\r \/>=]++)[\t\n\f\r ]*+=[\t\n\f\r ]*+(?:("[^"]*+"|\'[^\']*+\')|[^\t\n\f\r >"\'][^\t\n\f\r >]*+|["\'].*+)/s',
+                static function ($matches) use ($search, &$otherValues) {
+                    if (!isset($matches[2]) || \strpbrk($matches[2], '<>') !== false || \stripos($matches[1], $search) !== false) {
+                        return $matches[0];
+                    }
+
+                    // INFO: the same placeholder for the same value, so that a repeated attribute is still found
+                    $value = (string) \substr($matches[2], 1, -1);
+                    $otherValues[$value] = $otherValues[$value] ?? \count($otherValues);
+
+                    return \substr($matches[0], 0, 1 - \strlen($matches[2]))
+                        . self::PLACEHOLDER_QUOTED_ATTRIBUTE . $otherValues[$value] . self::PLACEHOLDER_QUOTED_ATTRIBUTE
+                        . $matches[2][0];
+                },
+                \str_replace(self::PLACEHOLDER_QUOTED_ATTRIBUTE, '', $attributes)
+            ) ?? $attributes;
+        }
+
+        $replacer = $this->_filter_attributes($attributes);
 
         // filter for "$search"-attributes
-        if (\preg_match('#(?:^|[ \t])' . \preg_quote($search, '#') . '[ \t]*=#iu', $match[1]) !== 0) {
+        if (\preg_match('#(?:^|[ \t])' . \preg_quote($search, '#') . '[ \t]*=#iu', $attributes) !== 0) {
             // 1: whitespace before "=", 2: whitespace after "=", 3: quote wrapper, 4: attribute value
             $pattern = '#' . \preg_quote($search, '#') . '([ \t]*)=([ \t]*)([\'"])(.*)(?:\3)#isU';
             $matchInner = [];
             $foundSomethingBad = false;
             $isValidAttributeUrl = false;
-            $matchInnerResult = \preg_match($pattern, $match[1], $matchInner);
+            $matchInnerResult = \preg_match($pattern, $attributes, $matchInner);
             if ($matchInnerResult === false) {
                 // PCRE failed: fail closed (remove the attribute)
                 $foundSomethingBad = true;
@@ -2677,12 +2792,18 @@ final class AntiXSS
                         $patternTmp .= $callTmp . ':|';
                     }
                 }
-                // INFO: "(*COMMIT)" limits the search to the first "$search=": ".*" reaches everything behind it, so
-                //       a later "$search=" can not match if the first one does not, but without the PCRE-JIT
+                $patternTmp = '(?:' . $patternTmp . \implode('|', $this->_never_allowed_js_callback_regex) . ')';
+                // INFO: a quoted value is replaced as a whole, otherwise the rest of it becomes new attributes
+                //
+                // INFO: "(*COMMIT)" limits the search to the first "$search=" without quotes: ".*" reaches everything
+                //       behind it, so a later "$search=" can not match if this one does not, but without the PCRE-JIT
                 //       every one of them did scan the rest of the tag again (quadratic runtime)
-                $pattern = '#' . $search . '=(*COMMIT).*(?:' . $patternTmp . \implode('|', $this->_never_allowed_js_callback_regex) . ')#ius';
+                $pattern = '#' . $search . '=[ \t]*+(?:'
+                    . '"[^"]*?' . $patternTmp . '[^"]*+(?:"|$)|'
+                    . '\'[^\']*?' . $patternTmp . '[^\']*+(?:\'|$)|'
+                    . '(?!["\'])(*COMMIT).*' . $patternTmp . ')#ius';
                 $matchInner = [];
-                $matchInnerResult = \preg_match($pattern, $match[1], $matchInner);
+                $matchInnerResult = \preg_match($pattern, $attributes, $matchInner);
                 if ($matchInnerResult !== 0) {
                     $tmp = $matchInnerResult === 1
                         ? \preg_replace(
@@ -2720,6 +2841,17 @@ final class AntiXSS
         }
         
         
+        if ($otherValues !== []) {
+            $otherValues = \array_flip($otherValues);
+            $replacer = (string) \preg_replace_callback(
+                '/' . self::PLACEHOLDER_QUOTED_ATTRIBUTE . '(\d++)' . self::PLACEHOLDER_QUOTED_ATTRIBUTE . '/',
+                static function ($matches) use ($otherValues) {
+                    return (string) $otherValues[(int) $matches[1]];
+                },
+                $replacer
+            );
+        }
+
         $result = \str_ireplace($match[1], $replacer, (string) $match[0]);
 
         if ($this->_cache_js_removal_unchanged_tags !== null && $result === $match[0]) {
@@ -3682,10 +3814,26 @@ final class AntiXSS
             \in_array('style', $this->_evil_attributes_regex, true)
         ) {
             $quoted = '(?:"[^"]*+"|\'[^\']*+\')';
+            $openQuote = '';
+            $removeStyle = function ($matches) use (&$openQuote) {
+                // INFO: the empty group "2" is only set if the match goes on behind the last match in the same tag
+                $openQuote = self::_open_quote_in_tag($matches[1], isset($matches[2]) ? $openQuote : '');
+                $style = (string) \substr($matches[0], \strlen($matches[1]));
+
+                // the closing quote of the value with this name in it is not the start of a new value, e.g.
+                // 'title="a style=" class="b"' (the name is removed from the value below)
+                if ($openQuote !== '' && \strpos($style, $openQuote) !== false) {
+                    $openQuote = self::_open_quote_in_tag($style, $openQuote);
+
+                    return $matches[0];
+                }
+
+                return $matches[1] . $this->_replacement;
+            };
             $iterations = 0;
             do {
                 $this->_guardAgainstNonConvergingLoop($iterations, __METHOD__);
-                $count = $temp_count = 0;
+                $original = $str;
 
                 // INFO: all quoted style-attributes of a tag are removed in one call, from the left to the right
                 //       ("\G": go on behind the last match, up to the ">" of the same tag), otherwise a tag with
@@ -3709,28 +3857,22 @@ final class AntiXSS
                 //
                 // WARNING: this only holds as long as the 1st alternative starts with "<[^>]..." (it can read over
                 //          every "<" up to the ">"). If it gets a char class without "<", skipped starts are lost.
-                $tmp = \preg_replace(
-                    '/(\G(?!^)[^>]*?|<[^>]+?)(?<!\p{L})(?:style\s*+=\s*+)++' . $quoted . '(?:\s*+=\s*+' . $quoted . ')*+|<[^>]*+(*SKIP)(*FAIL)/iu',
-                    '$1' . $this->_replacement,
-                    $str,
-                    -1,
-                    $temp_count
+                $tmp = \preg_replace_callback(
+                    '/(\G(?!^)()[^>]*?|<[^>]+?)(?<!\p{L})(?:style\s*+=\s*+)++' . $quoted . '(?:\s*+=\s*+' . $quoted . ')*+|<[^>]*+(*SKIP)(*FAIL)/iu',
+                    $removeStyle,
+                    $str
                 );
                 if ($tmp === null) {
                     // e.g. "pcre.backtrack_limit" was reached in a very long tag: this regex needs fewer steps
                     // there, but it removes only the last style-attribute of every tag per pass
-                    $temp_count = 0;
-                    $tmp = \preg_replace(
-                        '/(<[^>]+)(?<!\p{L})(style\s*=\s*"(?:[^"]*?)"|style\s*=\s*\'(?:[^\']*?)\')/iu',
-                        '$1' . $this->_replacement,
-                        $str,
-                        -1,
-                        $temp_count
+                    $tmp = \preg_replace_callback(
+                        '/(<[^>]+)(?<!\p{L})(?:style\s*=\s*"(?:[^"]*?)"|style\s*=\s*\'(?:[^\']*?)\')/iu',
+                        $removeStyle,
+                        $str
                     );
                 }
                 $str = $tmp ?? $this->_failClosedNeutralize($str);
-                $count += $temp_count;
-            } while ($count);
+            } while ($str !== $original);
         }
 
         if (!$this->_cache_evil_attributes_regex_string) {
@@ -3778,14 +3920,46 @@ final class AntiXSS
             //       attribute (CPU DoS). "(?<=..)": at least one char between the "<" and the name, as before.
             //       Every "=" + value directly behind a match is removed with it, otherwise it is the value of a
             //       name in front of the match in the next pass (e.g. "form form=1 =2" => "form  =2").
-            $regexInTag = '/(?<=..)(?<!\p{L})(?:' . $this->_cache_evil_attributes_regex_string . ')(?:\s*+=\s*+[^\s>]*+)++/ius';
+            //
+            // INFO: a quoted value is checked on its own, otherwise a name in it (e.g. 'title="a style=b"') is removed
+            //       with the closing quote, and the next quoted value of the tag is then outside of the quotes
+            $regexInTag = '(?<!\p{L})(?:' . $this->_cache_evil_attributes_regex_string . ')(?:\s*+=\s*+[^\s>]*+)++';
+            $regexInValue = '/' . $regexInTag . '/ius';
+            $regexInTag = '/=\s*+(?:"[^"]*+"|\'[^\']*+\')|(?<=..)' . $regexInTag . '/ius';
             $replacement = $this->_replacement;
             $temp_count = 0;
             $pcreFailed = false;
             $strTmp = \preg_replace_callback(
                 '/<[^>]++/u',
-                static function ($matches) use ($regexInTag, $replacement, &$temp_count, &$pcreFailed) {
-                    $tag = \preg_replace($regexInTag, $replacement, $matches[0], -1, $countInTag);
+                static function ($matches) use ($regexInTag, $regexInValue, $replacement, &$temp_count, &$pcreFailed) {
+                    $countInTag = 0;
+                    $tag = \preg_replace_callback(
+                        $regexInTag,
+                        static function ($matches) use ($regexInValue, $replacement, &$countInTag, &$pcreFailed) {
+                            if ($matches[0][0] !== '=') {
+                                ++$countInTag;
+
+                                return $replacement;
+                            }
+
+                            if (\strpos($matches[0], '=', 1) === false) {
+                                return $matches[0];
+                            }
+
+                            $quote = \substr($matches[0], -1);
+                            $start = (int) \strpos($matches[0], $quote) + 1;
+                            $value = \preg_replace($regexInValue, $replacement, (string) \substr($matches[0], $start, -1), -1, $countInValue);
+                            if ($value === null) {
+                                $pcreFailed = true;
+
+                                return $matches[0];
+                            }
+                            $countInTag += $countInValue;
+
+                            return $countInValue === 0 ? $matches[0] : \substr($matches[0], 0, $start) . $value . $quote;
+                        },
+                        $matches[0]
+                    );
                     if ($tag === null) {
                         $pcreFailed = true;
 
@@ -3862,10 +4036,16 @@ final class AntiXSS
         $lastLt = -1;
         $secondLastLt = -1;
         $lastGt = -1;
-        $removeMatch = function ($start, $length) use ($str, &$count, &$result, &$offset, &$scanned, &$lastLt, &$secondLastLt, &$lastGt) {
+        $tagStart = -1;
+        $quoteFrom = -1;
+        $openQuote = '';
+        $removeMatch = function ($start, $length, $value) use ($str, &$count, &$result, &$offset, &$scanned, &$lastLt, &$secondLastLt, &$lastGt, &$tagStart, &$quoteFrom, &$openQuote) {
             // the positions of the last "<" (and the one in front of it) and of the last ">" in front of the name
             while (($scanned += \strcspn($str, '<>', $scanned)) < $start) {
                 if ($str[$scanned] === '<') {
+                    if ($tagStart <= $lastGt) {
+                        $tagStart = $scanned;
+                    }
                     $secondLastLt = $lastLt;
                     $lastLt = $scanned;
                 } else {
@@ -3878,6 +4058,18 @@ final class AntiXSS
             // be a "<", if there is another "<" in front of it)
             $lt = $lastLt < $start - 1 ? $lastLt : $secondLastLt;
             if ($lt === -1 || $lt < $lastGt || $start < $offset) {
+                return;
+            }
+
+            // the closing quote of the value with this name in it is not the start of a new value, e.g.
+            // 'title="a formaction=" class="b"' (the caller removes the name from the value)
+            if ($quoteFrom < $tagStart) {
+                $quoteFrom = $tagStart;
+                $openQuote = '';
+            }
+            $openQuote = self::_open_quote_in_tag((string) \substr($str, $quoteFrom, $start - $quoteFrom), $openQuote);
+            $quoteFrom = $start;
+            if ($openQuote !== '' && \strpos($value, $openQuote) !== false) {
                 return;
             }
 
@@ -3894,7 +4086,7 @@ final class AntiXSS
                 $regex,
                 static function ($matches) use ($removeMatch) {
                     $value = $matches[\count($matches) - 1];
-                    $removeMatch($matches[0][1], \strlen($matches[0][0]) + \strlen($value[0]));
+                    $removeMatch($matches[0][1], \strlen($matches[0][0]) + \strlen($value[0]), $value[0]);
 
                     return '';
                 },
@@ -3917,11 +4109,36 @@ final class AntiXSS
 
             $values = $matches[\count($matches) - 1];
             foreach ($matches[0] as $i => $match) {
-                $removeMatch($match[1], \strlen($match[0]) + \strlen($values[$i][0]));
+                $removeMatch($match[1], \strlen($match[0]) + \strlen($values[$i][0]), $values[$i][0]);
             }
         }
 
         return $count === 0 ? $str : $result . \substr($str, $offset);
+    }
+
+    /**
+     * The quote of the attribute value, that is still open at the end of a part of a html-tag.
+     *
+     * @param string $part
+     * @param string $openQuote <p>The quote that is open in front of the part, or "".</p>
+     *
+     * @return string
+     *                <p>'"', "'" or "" (not in a quoted value)</p>
+     */
+    private static function _open_quote_in_tag($part, $openQuote)
+    {
+        if ($openQuote !== '') {
+            $end = \strpos($part, $openQuote);
+            if ($end === false) {
+                return $openQuote;
+            }
+
+            $part = (string) \substr($part, $end + 1);
+        }
+
+        $part = (string) \preg_replace('/=[\t\n\f\r ]*+(?:"[^"]*+"|\'[^\']*+\')/', '=x', $part);
+
+        return \preg_match('/=[\t\n\f\r ]*+(["\'])/', $part, $matches) === 1 ? $matches[1] : '';
     }
 
     /**
@@ -3933,15 +4150,34 @@ final class AntiXSS
      */
     private function _repack_utf7($str)
     {
-        static $REGEX_FOR_CONTENT = '#\+([\p{L}\d]+)-#iu';
+        static $REGEX_FOR_CONTENT = '\+([\p{L}\d]+)-';
 
-        if (\strpos($str, '-') === false) {
+        if (\strpos($str, '-') === false || \strpos($str, '+') === false) {
             return $str;
         }
 
+        // INFO: in a quoted value, the decoded quotes (and "<", ">") are escaped, otherwise e.g. "+ACI-" ends the value
         return $this->_failClosedOnNull(\preg_replace_callback(
-            $REGEX_FOR_CONTENT,
-            [$this, '_repack_utf7_callback'],
+            '#=\s*+(?:"[^"]*+"|\'[^\']*+\')|' . $REGEX_FOR_CONTENT . '#iu',
+            function ($matches) use ($REGEX_FOR_CONTENT) {
+                if ($matches[0][0] !== '=') {
+                    return $this->_repack_utf7_callback($matches);
+                }
+
+                return $this->_failClosedOnNull(\preg_replace_callback(
+                    '#' . $REGEX_FOR_CONTENT . '#iu',
+                    function ($matches) {
+                        $char = $this->_repack_utf7_callback($matches);
+                        $charEscaped = \str_replace(['"', '\'', '<', '>'], ['&quot;', '&#039;', '&lt;', '&gt;'], $char);
+                        if (\strpbrk($char, '"\'<') !== false) {
+                            $this->_xss_found = true;
+                        }
+
+                        return $charEscaped;
+                    },
+                    $matches[0]
+                ), $matches[0]);
+            },
             $str
         ), $str);
     }

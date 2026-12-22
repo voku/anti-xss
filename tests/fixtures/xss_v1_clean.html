@@ -110,13 +110,13 @@ exp/*<A >XSS</A>
 
 <IMG SRC="">
 
-<img src="">
+<img src="blah">
 
 <img src="">
 
 <img src="">
 
-<img src="">
+<img src="blah>" >
 
 <img dynsrc=";">
 
@@ -189,7 +189,7 @@ exp/*<A >XSS</A>
 
 <p>foo<a href="">link</a></p>
 
-<p><a href="http://example.com" title="title">link2</a></p>
+<p><a href="http://example.com" title="title&quot;=&quot;alert&#40;1&#41;">link2</a></p>
 
 <p><a href="">link3</a></p>
 
@@ -199,7 +199,7 @@ exp/*<A >XSS</A>
 
 <p><img src="" alt="img" /></p>
 
-<p><img src="http://example.com" alt="img2" title="text" /></p>
+<p><img src="http://example.com" alt="img2" title="text&quot;=&quot;alert&#40;1&#41;" /></p>
 
 <p><img src="" alt="img3" /></p>
 

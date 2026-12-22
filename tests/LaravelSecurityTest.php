@@ -183,7 +183,7 @@ final class LaravelSecurityTest extends \PHPUnit\Framework\TestCase
             ],
             [
                 '<style/&Tab;/onload=;&Tab;this&Tab;.&Tab;onload=confirm(1)>',
-                '&lt;style/	/[removed]	this	.	[removed]&gt;',
+                '&lt;style/	/[removed]&gt;',
             ],
             [
                 '<embed/src=//goo.gl/nlX0P>',

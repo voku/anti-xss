@@ -3,6 +3,8 @@
 ### Unreleased
 
 - fix: "setKeepPreAndCodeTagContent(true)" preserves only the text of "pre" and "code" blocks: a block with a tag or an attribute that the filter would change, and all blocks behind malformed html, are now sanitized as usual (this option is disabled by default)
+- fix: the text of an attribute value stays a part of this value: correctly escaped chars (e.g. `&quot;` or `%22` in a quoted value, `&#32;` or `&gt;` in an unquoted value) were decoded without escaping them again, so that the rest of the text could become new attributes of the tag; the same is fixed for a text that ends with a removed name (e.g. `title="... style="`) and for a text like `data:` or `document.` in another attribute of a link or image
+- change: if something was removed, an unquoted value with encoded chars can be returned in quotes (e.g. `title=a&#32;b` => `title="a&#32;b"`), and a `href` / `src` is no longer emptied because of the text of another attribute
 
 ### 4.2.1 (2026-12-18)
 
