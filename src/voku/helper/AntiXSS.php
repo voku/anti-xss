@@ -932,9 +932,9 @@ final class AntiXSS
             // something that could end it after the decoding, so that they are cleaned like the other values below,
             // otherwise e.g. a decoded "&#32;" ends the value and the rest of it becomes new attributes of the tag.
             //
-            // INFO: that's all but visible ASCII chars (e.g. U+00A0 and U+3000 are replaced by a space), the quotes and
-            //       ">", the "=" (the next attribute can be taken for its value), the "+" of a UTF-7 sequence and the
-            //       "\" of e.g. "\u0020"
+            // INFO: that's all but visible ASCII chars (e.g. U+00A0 and U+3000 are replaced by a space), the quotes,
+            //       "<" (the start of another tag) and ">", the "=" (the next attribute can be taken for its value),
+            //       the "+" of a UTF-7 sequence and the "\" of e.g. "\u0020"
             //
             // INFO: not if there is a quoted string in it, e.g. '<area href=d&#97;ta:...#x=\'y\'>' (see below), and not if
             //       the tag has another quoted value (e.g. of the name "a&#9;"): the "=" can be in that value
@@ -959,7 +959,7 @@ final class AntiXSS
                             $value = \str_replace(['&lt;', '&gt;'], '', $matches[0]);
                             $value = $this->_entity_decode($this->_failClosedVendorCall([UTF8::class, 'rawurldecode'], $value));
                             $needQuotes = \preg_match('/[^!-~]/', $matches[0] . $value) !== 0
-                                || \preg_match_all('/["\'>=+\\\\]/', $value) > \preg_match_all('/["\'>=+\\\\]/', $matches[0]);
+                                || \preg_match_all('/["\'<>=+\\\\]/', $value) > \preg_match_all('/["\'<>=+\\\\]/', $matches[0]);
                         }
 
                         return '"' . \str_replace('"', '&quot;', $matches[0]) . '"';

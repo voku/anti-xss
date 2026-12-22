@@ -58,7 +58,9 @@ final class AttributeValueBreakoutTest extends \PHPUnit\Framework\TestCase
             static::assertSame($expectedNames, \array_keys(self::attributes($output)), $html . ' => ' . $output);
 
             // the output is stable
-            static::assertSame($output, (new AntiXSS())->xss_clean($output), $html);
+            if ($output !== $html) {
+                static::assertSame($output, (new AntiXSS())->xss_clean($output), $html);
+            }
         }
     }
 
@@ -68,30 +70,6 @@ final class AttributeValueBreakoutTest extends \PHPUnit\Framework\TestCase
             ['a' => 'x" b="y', 'c' => 'd e', 'f' => '1&2', 'g' => '', '=h' => 'i'],
             self::attributes('<p a="x&quot; b=&quot;y" c = \'d e\'f=1&amp;2 g/ =h=i a="z">j="k"')
         );
-    }
-
-    public function testEncodedQuotesInAQuotedValue()
-    {
-        $quotes = [
-            '"'  => ['&quot;', '&quot', '&QUOT;', '&#34;', '&#34', '&#x22;', '&amp;quot;', '&amp;amp;#34;', '%22', '%2522', '%26quot;', '\u0022', '%u0022', '+ACI-', '&#43;ACI-'],
-            '\'' => ['&apos;', '&#39;', '&#039;', '&#x27;', '&amp;#39;', '&amp;apos;', '%27', '%2527', '\u0027', '%u0027', '+ACc-', '&#43;ACc-'],
-        ];
-
-        foreach (['p', 'a', 'img'] as $tag) {
-            foreach ($quotes as $quote => $encodedQuotes) {
-                foreach ($encodedQuotes as $encoded) {
-                    foreach ([
-                        'x' . $encoded . ' class=' . $encoded . 'evil',
-                        $encoded . ' class=evil ',
-                        'x' . $encoded . '&gt;&lt;b class=' . $encoded . 'evil',
-                        'x' . $encoded . "\n" . 'class=evil ' . $encoded . $encoded,
-                    ] as $value) {
-                        self::assertAttributeNames(['title', 'lang'], "<{$tag} title={$quote}{$value}{$quote} lang=\"en\">x</{$tag}>");
-                        self::assertAttributeNames(['id', 'title', 'lang'], "<{$tag} id=\"i\" title={$quote}{$value}{$quote} lang='en'>x</{$tag}>");
-                    }
-                }
-            }
-        }
     }
 
     public function testEncodedQuotesInAQuotedValueKeepTheValue()
@@ -123,6 +101,7 @@ final class AttributeValueBreakoutTest extends \PHPUnit\Framework\TestCase
             '<p title=\'x&#39; class=&#39;evil\'>y</p>',
             '<a href="/ok?a=%22x%22&amp;b=2" title="&quot;x&quot;">y</a>',
             '<p title=a&#32;b lang=en>y</p>',
+            '<p title=a&#60; lang="en">y</p>',
             '<p title="a+b-c 1 + 1 - 2">y</p>',
         ] as $harmless) {
             $antiXss = new AntiXSS();
@@ -147,32 +126,6 @@ final class AttributeValueBreakoutTest extends \PHPUnit\Framework\TestCase
         }
     }
 
-    public function testEncodedCharsInAnUnquotedValue()
-    {
-        $separators = [
-            '&#32;', '&#32', '&#x20;', '&#9;', '&Tab;', '&#10;', '&NewLine;', '&#12;', '&#160;', '&nbsp;', '&#x3000;', '&#x2003;',
-            '%20', '%09', '%0a', '%2520', '&amp;#32;', '&amp;nbsp;', '\u0020', '&gt;', '&#62;', '%3E', '&#43;ACA-', '%2BACA-', '&#34;&#32;', '&#39;%20',
-        ];
-
-        foreach (['p', 'x-y'] as $tag) {
-            foreach ($separators as $separator) {
-                foreach (['title=x' . $separator . 'class=evil', 'title=x' . $separator . 'class&#61;evil', 'title=' . $separator . 'class=evil'] as $attribute) {
-                    self::assertAttributeNames(['title', 'lang'], "<{$tag} {$attribute} lang=\"en\">x</{$tag}>");
-                    self::assertAttributeNames(['id', 'title', 'lang'], "<{$tag} id=\"i\" {$attribute} lang='en'>x</{$tag}>");
-                }
-            }
-        }
-
-        // INFO: attributes without quotes are removed from these tags, if something else was found
-        foreach (['a', 'img'] as $tag) {
-            foreach ($separators as $separator) {
-                $output = (new AntiXSS())->xss_clean("<{$tag} title=x{$separator}class=evil lang=\"en\">x</{$tag}>" . self::FOUND);
-                static::assertSame([], \array_diff(\array_keys(self::attributes($output)), ['title', 'lang']), $output);
-                static::assertArrayHasKey('lang', self::attributes($output), $output);
-            }
-        }
-    }
-
     public function testEncodedCharsInAnUnquotedValueKeepTheValue()
     {
         foreach ([
@@ -182,6 +135,8 @@ final class AttributeValueBreakoutTest extends \PHPUnit\Framework\TestCase
             '<p title=a&nbsp;b/lang=en>x</p>'              => '<p title="a&nbsp;b/lang=en">x</p>',
             '<p title=a"b"&#32;c lang=en>x</p>'            => '<p title="a&quot;b&quot; c" lang=en>x</p>',
             '<p title=a&#13;b lang=en>x</p>'               => '<p title="a&#13;b" lang=en>x</p>',
+            '<p title=a&#60;b lang="en">x</p>'             => '<p title="a&lt;b" lang="en">x</p>',
+            '<p title=%3Cb lang=en>x</p>'                  => '<p title="&lt;b" lang=en>x</p>',
             // the encoded values of a tag are all quoted, if one of them needs it
             '<p title=a&#32;b lang=e&#110; id=i>x</p>'     => '<p title="a&#32;b" lang="e&#110;" id=i>x</p>',
             '<p id="i"title=a&#32;b lang=en>x</p>'         => '<p id="i"title="a&#32;b" lang=en>x</p>',
@@ -208,12 +163,38 @@ final class AttributeValueBreakoutTest extends \PHPUnit\Framework\TestCase
         // the real attributes are still removed, also behind such a value
         foreach (['"', '\''] as $quote) {
             foreach (['style', 'onclick', 'formaction', 'xlink:href'] as $name) {
-                $evil = $name . '=' . $quote . 'x' . $quote;
+                $evil = $name . '=' . $quote . 'x y' . $quote;
                 $output = (new AntiXSS())->xss_clean("<p title={$quote}a {$name}={$quote} class={$quote}b{$quote} {$evil} lang=en {$evil}>x</p>");
                 static::assertSame(['title', 'class', 'lang'], \array_keys(self::attributes($output)), $output);
                 $output = (new AntiXSS())->xss_clean("<p {$evil} title={$quote}a {$name}=b{$quote} {$evil}{$evil}>x</p><b {$evil}>y</b>");
                 static::assertSame(['title'], \array_keys(self::attributes($output)), $output);
                 static::assertStringEndsWith('>x</p><b >y</b>', $output);
+            }
+        }
+    }
+
+    public function testManyNamesInTheValuesOfOneTag()
+    {
+        foreach (['style', 'formaction', 'onclick', 'xlink:href'] as $name) {
+            foreach ([
+                // the name is found again in the same value
+                "<p title='a {$name}=\"x y\" b {$name}=' class='c d' lang='e'>x</p>"              => ['title', 'class', 'lang'],
+                "<p title='a {$name}=\"x\" {$name}=\"y\" {$name}=' class='c' lang='e f'>x</p>"    => ['title', 'class', 'lang'],
+                // ... or in the next value
+                "<p title='a {$name}=' class='b {$name}=' lang='c d'>x</p>"                       => ['title', 'class', 'lang'],
+                "<p title='a {$name}=' class=\"b {$name}=\" lang='c d'>x</p>"                     => ['title', 'class', 'lang'],
+                "<p title='a {$name}=\"x y\"' class='b {$name}=' lang='c d'>x</p>"                => ['title', 'class', 'lang'],
+                // ... or it is a real attribute behind these values
+                "<p title='a {$name}=' class='b' {$name}='x y' lang='c' {$name}=\"x y\">x</p>"    => ['title', 'class', 'lang'],
+                "<p title='a {$name}=\"x y\" b' {$name}='x y' class='b {$name}=' lang='c d'>x</p>" => ['title', 'class', 'lang'],
+                "<p title=\"a {$name}='\" {$name}='x y' lang='c'>x</p>"                           => ['title', 'lang'],
+                "<p title=\"a {$name}='\"{$name}='x y'{$name}='z'lang='c d'>x</p>"                => ['title', 'lang'],
+            ] as $input => $expectedNames) {
+                self::assertAttributeNames($expectedNames, $input);
+                // the next tag starts without an open value
+                $output = (new AntiXSS())->xss_clean("<b title='a {$name}='>x</b>" . $input);
+                static::assertStringStartsWith("<b title='a ", $output);
+                static::assertSame($expectedNames, \array_keys(self::attributes((string) \substr($output, (int) \strpos($output, '<p')))), $output);
             }
         }
     }
@@ -271,6 +252,56 @@ final class AttributeValueBreakoutTest extends \PHPUnit\Framework\TestCase
             $input = '<p a&#9;=' . $quote . 'x b=&#32;y class=evil' . $quote . ' lang=en>x</p>';
             $output = (new AntiXSS())->xss_clean($input);
             static::assertSame(['a&#9;', 'lang'], \array_keys(self::attributes($output)), $output);
+        }
+    }
+
+    public function testEncodedCharsInAnUnquotedValue()
+    {
+        $separators = [
+            '&#32;', '&#32', '&#x20;', '&#9;', '&Tab;', '&#10;', '&NewLine;', '&#12;', '&#160;', '&nbsp;', '&#x3000;', '&#x2003;',
+            '%20', '%09', '%0a', '%2520', '&amp;#32;', '&amp;nbsp;', '\u0020', '&gt;', '&#62;', '%3E', '&#43;ACA-', '%2BACA-', '&#34;&#32;', '&#39;%20',
+        ];
+
+        foreach (['p', 'x-y'] as $tag) {
+            foreach ($separators as $separator) {
+                foreach (['title=x' . $separator . 'class=evil', 'title=x' . $separator . 'class&#61;evil', 'title=' . $separator . 'class=evil'] as $attribute) {
+                    self::assertAttributeNames(['title', 'lang'], "<{$tag} {$attribute} lang=\"en\">x</{$tag}>");
+                    self::assertAttributeNames(['id', 'title', 'lang'], "<{$tag} id=\"i\" {$attribute} lang='en'>x</{$tag}>");
+                }
+            }
+        }
+
+        // INFO: attributes without quotes are removed from these tags, if something else was found
+        foreach (['a', 'img'] as $tag) {
+            foreach ($separators as $separator) {
+                $output = (new AntiXSS())->xss_clean("<{$tag} title=x{$separator}class=evil lang=\"en\">x</{$tag}>" . self::FOUND);
+                static::assertSame([], \array_diff(\array_keys(self::attributes($output)), ['title', 'lang']), $output);
+                static::assertArrayHasKey('lang', self::attributes($output), $output);
+            }
+        }
+    }
+
+    public function testEncodedQuotesInAQuotedValue()
+    {
+        $quotes = [
+            '"'  => ['&quot;', '&quot', '&QUOT;', '&#34;', '&#34', '&#x22;', '&amp;quot;', '&amp;amp;#34;', '%22', '%2522', '%26quot;', '\u0022', '%u0022', '+ACI-', '&#43;ACI-'],
+            '\'' => ['&apos;', '&#39;', '&#039;', '&#x27;', '&amp;#39;', '&amp;apos;', '%27', '%2527', '\u0027', '%u0027', '+ACc-', '&#43;ACc-'],
+        ];
+
+        foreach (['p', 'a', 'img'] as $tag) {
+            foreach ($quotes as $quote => $encodedQuotes) {
+                foreach ($encodedQuotes as $encoded) {
+                    foreach ([
+                        'x' . $encoded . ' class=' . $encoded . 'evil',
+                        $encoded . ' class=evil ',
+                        'x' . $encoded . '&gt;&lt;b class=' . $encoded . 'evil',
+                        'x' . $encoded . "\n" . 'class=evil ' . $encoded . $encoded,
+                    ] as $value) {
+                        self::assertAttributeNames(['title', 'lang'], "<{$tag} title={$quote}{$value}{$quote} lang=\"en\">x</{$tag}>");
+                        self::assertAttributeNames(['id', 'title', 'lang'], "<{$tag} id=\"i\" title={$quote}{$value}{$quote} lang='en'>x</{$tag}>");
+                    }
+                }
+            }
         }
     }
 
