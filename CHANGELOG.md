@@ -1,5 +1,20 @@
 # Changelog
 
+### 4.1.51 (2026-12-22)
+
+Backport of security fixes from 4.2.0, for projects that can not use 4.2 yet (e.g. Laravel, which requires "voku/portable-ascii" ^2).
+
+- security: the attribute filters also run on the original string, if nothing was found in the decoded copy: an encoded char in an attribute value (e.g. `&quot;`, `&#62;`, `%22` or a no-break space) can end the value or the tag in the decoded copy, but not in the browser, so that e.g. `<p a=&quot; ongesturechange=location=name b=&quot;>` was returned unchanged with "isXssFound() === false" (4.1.50 did not fix the event handler bypass completely)
+- security: event handler attributes are also removed from tags with a name that starts with ":", "_" or a non-ASCII char (e.g. `<é:p ongesturestart="...">`), which are tags for the XML parser of XHTML pages
+- security: a quoted value of ~1 MB (or a bare word of ~500 kB) in a tag exhausted the default "pcre.backtrack_limit" while the attributes were decoded, which was taken for "no more attributes", so that e.g. an encoded "javascript:" URL behind it was returned unchanged with "isXssFound() === false" (since 4.1.33); it fails closed now
+- security: every char of a never allowed URL scheme can be a numeric character reference, with (encoded) tabs and newlines between the chars, e.g. `<area shape="default" href="java&#13;script:...">` or `j&#97;vascript:`; this was returned unchanged with "isXssFound() === false"
+- security: the entities in an unquoted attribute value are also decoded if the tag has a quoted attribute, e.g. `<area shape="default" href=&#106;avascript:...>`; this was returned unchanged with "isXssFound() === false"
+- security: evil attributes (e.g. "style") are also removed behind a ">" in a quoted value, e.g. `<p title=">" style="...">`
+- INFO: if XSS was found, then the entities in the unquoted attribute values of the returned string are decoded, also next to quoted attributes (e.g. `value=1&amp;2` -> `value=1&2`)
+- tests: an invalid UTF-8 byte in the string does not skip the check of the original string
+
+INFO: the other fixes of 4.2.0 are not part of this release, please update to 4.2 if possible.
+
 ### 4.1.50 (2026-11-19)
 
 - security: "xss_clean()" fails closed, if PCRE fails (e.g. "pcre.backtrack_limit" exhausted, also with "pcre.jit" disabled): before, e.g. "pcre.jit=0" + "pcre.backtrack_limit=1" returned '<script>alert(1)</script>' unchanged with "isXssFound() === false", because a failed "preg_replace()" erased the string before the backup (also inside "portable-utf8", e.g. "UTF8::rawurldecode()" / "UTF8::remove_invisible_characters()"), and other steps kept the unfiltered string ("$tmp ?? $str"); every PCRE call on the cleaning path was checked: a failed guard now runs its step, a failed removal uses a non-regex fallback ("_failClosedRemoveAttributesByName()" or the one terminal fallback "_failClosedNeutralize()": decode character references, remove ":", "+" and control chars, HTML-encode everything incl. every remaining "&", so that the result has no tag and no URL scheme, also in a quoted attribute), the "portable-utf8" calls are checked via "preg_last_error()", and "%uXXXX" is decoded without PCRE (a failure in "portable-utf8" there was hidden by a later successful PCRE call)
