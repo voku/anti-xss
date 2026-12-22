@@ -1399,11 +1399,8 @@ final class AntiXSS
         // decode the string
         $str = $this->_decode_string($str);
 
-        // remove all >= 4-Byte chars if needed
-        if ($this->_stripe_4byte_chars) {
-            $tmp = \preg_replace('/[\x{10000}-\x{10FFFF}]/u', '', $str);
-            $str = $tmp ?? $this->_failClosedNeutralize($str);
-        }
+        // remove the 4-byte chars again (if needed), e.g. "&#128512;" was decoded above
+        $str = $this->_strip_4byte_chars($str);
 
         // backup the string (for later comparison)
         $str_backup = $str;
@@ -2995,10 +2992,55 @@ final class AntiXSS
         }
         $str = \str_replace($remove, '', $str);
 
+        // INFO: the character references were decoded above, and maybe no filter runs on the result anymore
+        $str = $this->_strip_4byte_chars($str);
+
         // INFO: "double_encode" -> also every "&" of a not decoded reference (e.g. "&#58" without ";") is encoded
         $str = \htmlspecialchars($str, \ENT_QUOTES | \ENT_SUBSTITUTE | \ENT_HTML401, 'UTF-8', true);
 
         return $str;
+    }
+
+    /**
+     * Remove all 4-byte chars, if this option is enabled, see "setStripe4byteChars()". It does not use PCRE.
+     *
+     * <p>
+     * <br />
+     * INFO: The first byte of a 4-byte char is removed together with all continuation bytes behind it, so that the
+     *       removal can not form a new 4-byte char, also if the string is not valid UTF-8. Without a continuation byte
+     *       it is no 4-byte char and it is kept (e.g. "\xF1" is a "ñ" in ISO-8859-1).
+     * </p>
+     *
+     * @param string $str
+     *
+     * @return string
+     */
+    private function _strip_4byte_chars($str)
+    {
+        static $CONTINUATION_BYTES = null;
+
+        if (!$this->_stripe_4byte_chars) {
+            return $str;
+        }
+
+        if ($CONTINUATION_BYTES === null) {
+            $CONTINUATION_BYTES = \implode('', \array_map('chr', \range(0x80, 0xBF)));
+        }
+
+        $firstBytes = "\xF0\xF1\xF2\xF3\xF4";
+        $result = '';
+        $pos = 0;
+        $length = \strlen($str);
+        while ($pos < $length) {
+            $textLength = \strcspn($str, $firstBytes, $pos);
+            $firstBytesLength = \strspn($str, $firstBytes, $pos + $textLength);
+            $continuationLength = \strspn($str, $CONTINUATION_BYTES, $pos + $textLength + $firstBytesLength);
+
+            $result .= \substr($str, $pos, $textLength + ($continuationLength === 0 ? $firstBytesLength : 0));
+            $pos += $textLength + $firstBytesLength + $continuationLength;
+        }
+
+        return $result;
     }
 
     /**
@@ -5306,6 +5348,9 @@ final class AntiXSS
      * <p>
      * <br />
      * INFO: use it if your DB (MySQL) can't use "utf8mb4" -> preventing stored XSS-attacks
+     * <br />
+     * INFO: The chars (e.g. emojis) are removed from every string, also if no XSS was found. Only removing these chars
+     *       is no XSS, so "isXssFound()" still returns "false" in this case.
      * </p>
      *
      * @param bool $bool
@@ -5380,6 +5425,13 @@ final class AntiXSS
             }
 
             return $str;
+        }
+
+        // remove the 4-byte chars (if needed) before the checks, so that they are also removed if there isn't any XSS
+        // attack (the original string is returned then), and so that the checked string is the returned one
+        $strTmp = $this->_strip_4byte_chars((string) $str);
+        if ($strTmp !== (string) $str) {
+            $str = $strTmp;
         }
 
         $old_str_backup = $str;
