@@ -2306,8 +2306,9 @@ final class AntiXSS
      */
     private function _failClosedVendorCall(callable $call, $str)
     {
-        // reset "preg_last_error()"
-        \preg_match('/^/', '');
+        // reset "preg_last_error()" (only a successful PCRE call does that, its result is not needed)
+        $resetLastError = \preg_match('/^/', '');
+        unset($resetLastError);
 
         $result = (string) $call($str);
 
