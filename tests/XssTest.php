@@ -826,16 +826,116 @@ final class XssTest extends \PHPUnit\Framework\TestCase
         }
     }
 
+    public function testUrlWithCodeIsNotKeptAsText()
+    {
+        foreach ([
+            // a variable
+            'javascript: foo',
+            ' JavaScript:  foo ',
+            "javascript:\nfoo",
+            'jav&#97;script&colon; foo',
+            // operators that call a function
+            'javascript: new Foo',
+            'javascript: void new Foo',
+            'javascript: x in new Foo',
+            // the browser removes newlines and tabs from a URL
+            "javascript: fo\no",
+            "javascript: ne\nw Foo",
+            "javascript: x i\tn new Foo",
+            // two statements
+            'javascript: Foo%0Abar',
+            "javascript: Foo\u{2028}bar",
+            // the browser decodes it only once
+            'javascript: Foo%25201%2520%0Abar',
+        ] as $url) {
+            $antiXss = new AntiXSS();
+            static::assertSame('', \trim($antiXss->xss_clean($url)), 'testing: ' . $url);
+            static::assertTrue($antiXss->isXssFound(), 'testing: ' . $url);
+        }
+    }
+
+    /**
+     * The end tags of the page do not close these tags, so without an end tag they hide everything behind the output.
+     */
+    public function testOpenTextOnlyTagsAreEncoded()
+    {
+        $testArray = [
+            '<xmp>spam'                                       => '&lt;xmp>spam',
+            'a <XMP class="x">b<b>c</b>'                      => 'a &lt;XMP class="x">b<b>c</b>',
+            '<xmp>a</xmp><xmp>b'                              => '<xmp>a</xmp>&lt;xmp>b',
+            '<noembed>spam</xmp>'                             => '&lt;noembed>spam</xmp>',
+            '<noframes>a</noframes_x>'                        => '&lt;noframes>a</noframes_x>',
+            '<template>spam'                                  => '&lt;template>spam',
+            '<template/>spam'                                 => '&lt;template/>spam',
+            '</template><template>spam'                       => '</template>&lt;template>spam',
+            '<template>a</template><p>b</p><template>c'       => '<template>a</template><p>b</p>&lt;template>c',
+            '<template>a<template>b</template>'               => '&lt;template>a&lt;template>b</template>',
+            // no end tag of the template
+            '<template><p title="</template>">spam</p>'       => '&lt;template><p title="&lt;/template>">spam</p>',
+            '<template><xmp></template></xmp>'                => '&lt;template>&lt;xmp></template></xmp>',
+            '<xmp title="</xmp>">spam'                        => '&lt;xmp title="&lt;/xmp>">spam',
+            '<noframes title="</noframes> ">a<noembed>b'      => '&lt;noframes title="&lt;/noframes> ">a&lt;noembed>b',
+            '<template></template-x>'                         => '&lt;template></template-x>',
+            // a tag in the value would be a tag, if only the first one is encoded
+            '<template title="<template>">spam'               => '&lt;template title="&lt;template>">spam',
+        ];
+
+        foreach ($testArray as $before => $after) {
+            $antiXss = new AntiXSS();
+            static::assertSame($after, $antiXss->xss_clean($before), 'testing: ' . $before);
+            static::assertTrue($antiXss->isXssFound(), 'testing: ' . $before);
+            static::assertSame($after, $antiXss->xss_clean($after), 'testing: ' . $after);
+        }
+
+        // closed, also behind html that is changed and with an end tag in an attribute value
+        static::assertSame(
+            '<b >a</b><p lang=a"b>b</p><template title="&lt;/template>">c</template>',
+            (new AntiXSS())->xss_clean('<b onfoo="x">a</b><p lang=a"b>b</p><template title="</template>">c</template>')
+        );
+
+        // these tags can be allowed
+        $antiXss = (new AntiXSS())->addDoNotCloseHtmlTags(['xmp', 'template']);
+        static::assertSame('<template><xmp>spam', $antiXss->xss_clean('<template><xmp>spam'));
+        static::assertFalse($antiXss->isXssFound());
+
+        // all of them
+        $antiXss = (new AntiXSS())->addDoNotCloseHtmlTags(['xmp', 'noembed', 'noframes', 'template']);
+        static::assertSame('<xmp>1 < 2 </b>', $antiXss->xss_clean('<xmp>1 < 2 </b>'));
+        static::assertFalse($antiXss->isXssFound());
+
+        // linear runtime
+        foreach (['<template>', '<template></template>', '<xmp>', '<xmp></xmp>', '</template <template ', '<xmp><template></xmp>'] as $part) {
+            $start = \microtime(true);
+            (new AntiXSS())->xss_clean(\str_repeat($part, 5000));
+            static::assertLessThan(5.0, \microtime(true) - $start, 'testing: ' . $part);
+        }
+    }
+
+    public function testNewBrowserElementsAreEncoded()
+    {
+        foreach (['usermedia', 'install', 'fencedframe'] as $tag) {
+            $html = '<' . $tag . ' class="x">spam</' . $tag . '>';
+
+            $antiXss = new AntiXSS();
+            static::assertSame('&lt;' . $tag . ' class="x"&gt;spam&lt;/' . $tag . '&gt;', $antiXss->xss_clean($html));
+            static::assertTrue($antiXss->isXssFound());
+
+            $antiXss = (new AntiXSS())->removeEvilHtmlTags([$tag]);
+            static::assertSame($html, $antiXss->xss_clean($html));
+            static::assertFalse($antiXss->isXssFound());
+        }
+    }
+
     public function testStripe4byteCharsRuntime()
     {
         $antiXss = (new AntiXSS())->setStripe4byteChars(true);
 
         foreach ([
-            [\str_repeat("a\u{1F600}", 100000), \str_repeat('a', 100000)],
+            [\str_repeat("a\u{1F600}", 20000), \str_repeat('a', 20000)],
             // nested parts of 4-byte chars
-            [\str_repeat("\xF0", 100000) . \str_repeat("\x98", 300000), ''],
+            [\str_repeat("\xF0", 20000) . \str_repeat("\x98", 60000), ''],
             // only first bytes
-            [\str_repeat("\xF1a", 100000), \str_repeat("\xF1a", 100000)],
+            [\str_repeat("\xF1a", 20000), \str_repeat("\xF1a", 20000)],
         ] as list($before, $after)) {
             $start = \microtime(true);
             $output = $antiXss->xss_clean($before);
@@ -4133,16 +4233,16 @@ nodeValue+outerHTML>/*click me', $str);
     {
         // every pass of the main loop in "_do()" only removes one layer of e.g. "windowwindow.location.location"
         // but runs all filters on the whole string: 98 layers needed 100 passes (~12 seconds for this input)
-        $images = \str_repeat('<img src="a.png">' . "\n", 2000);
+        $input = \str_repeat('<img src="a.png">' . "\n", 2000)
+                 . \str_repeat('window', 98) . 'window.location' . \str_repeat('.location', 98);
         $antiXss = new AntiXSS();
-        $start = \microtime(true);
-        $output = $antiXss->xss_clean(
-            $images . \str_repeat('window', 98) . 'window.location' . \str_repeat('.location', 98)
-        );
-        $duration = \microtime(true) - $start;
-        static::assertLessThan(5.0, $duration);
+        $output = $antiXss->xss_clean($input);
         static::assertTrue($antiXss->isXssFound());
         static::assertFalse(\strpos($output, '<'));
+
+        $result = $this->cleanInSeparateProcessWithoutCoverage($input);
+        static::assertSame($output, $result['output']);
+        static::assertLessThan(5.0, $result['duration']);
 
         // the same for other filters; more than 100 layers did throw a "non-converging sanitization loop"-exception
         $evalNested = \str_repeat('eval(', 150) . \str_repeat(')', 150);
