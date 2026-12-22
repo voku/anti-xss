@@ -936,6 +936,10 @@ final class AntiXSS
             //       "<" (the start of another tag) and ">", the "=" (the next attribute can be taken for its value),
             //       the "+" of a UTF-7 sequence and the "\" of e.g. "\u0020"
             //
+            // INFO: the names are read like the HTML tokenizer does it, otherwise e.g. the "/y=" in the value of
+            //       "a&b=x/y=z" is taken for an attribute; a placeholder (it starts with "\xEF") ends a name, because the
+            //       "=" behind a quoted value is the start of the next name
+            //
             // INFO: not if there is a quoted string in it, e.g. '<area href=d&#97;ta:...#x=\'y\'>' (see below), and not if
             //       the tag has another quoted value (e.g. of the name "a&#9;"): the "=" can be in that value
             if (
@@ -945,10 +949,13 @@ final class AntiXSS
             ) {
                 $needQuotes = false;
                 $strQuoted = \preg_replace_callback(
-                    '/(?:[\t\n\f\r \/]|' . self::PLACEHOLDER_QUOTED_ATTRIBUTE . ')[^\t\n\f\r >\/="\'&%]++[\t\n\f\r ]*+=[\t\n\f\r ]*+\K[^\t\n\f\r >"\'][^\t\n\f\r >]*+/',
+                    '/(?:[\t\n\f\r \/]|' . self::PLACEHOLDER_QUOTED_ATTRIBUTE . ')'
+                    . '(=?+(?:[^\t\n\f\r >\/=\xEF]++|(?!' . self::PLACEHOLDER_QUOTED_ATTRIBUTE . ')\xEF)++)[\t\n\f\r ]*+=[\t\n\f\r ]*+\K[^\t\n\f\r >"\'][^\t\n\f\r >]*+/',
                     function ($matches) use (&$needQuotes) {
                         if (
                             \preg_match('/[^!-~]|[&%\\\\]/', $matches[0]) === 0
+                            ||
+                            \strpbrk($matches[1], '"\'') !== false
                             ||
                             \strpos($matches[0], self::PLACEHOLDER_QUOTED_ATTRIBUTE) !== false
                         ) {
@@ -2715,6 +2722,9 @@ final class AntiXSS
         // INFO: the regex reads the attributes like the HTML tokenizer (so a real "$search" is never a part of another
         //       value), and it stops at a quote without an end. A value with a "<" or ">" is not replaced: it can be the
         //       start of the real tag, if the browser does not see a tag at this "<a", e.g. '<p title=\'<a x="\'><a ...'
+        //
+        // INFO: "(*SKIP)" -> a name without a value is read only once, otherwise every char of it is a new start
+        //       (quadratic runtime without PCRE-JIT)
         $attributes = $match[1];
         $otherValues = [];
         if (
@@ -2723,7 +2733,8 @@ final class AntiXSS
             \strpbrk((string) \strstr($match[0], $attributes, true), '="\'') === false
         ) {
             $attributes = \preg_replace_callback(
-                '/(=[^\t\n\f\r \/>=]*+|[^\t\n\f\r \/>=]++)[\t\n\f\r ]*+=[\t\n\f\r ]*+(?:("[^"]*+"|\'[^\']*+\')|[^\t\n\f\r >"\'][^\t\n\f\r >]*+|["\'].*+)/s',
+                '/(=[^\t\n\f\r \/>=]*+|[^\t\n\f\r \/>=]++)'
+                . '(?:[\t\n\f\r ]*+=[\t\n\f\r ]*+(?:("[^"]*+"|\'[^\']*+\')|[^\t\n\f\r >"\'][^\t\n\f\r >]*+|["\'].*+)|(*SKIP)(*FAIL))/s',
                 static function ($matches) use ($search, &$otherValues) {
                     if (!isset($matches[2]) || \strpbrk($matches[2], '<>') !== false || \stripos($matches[1], $search) !== false) {
                         return $matches[0];

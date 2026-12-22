@@ -245,6 +245,26 @@ final class AttributeValueBreakoutTest extends \PHPUnit\Framework\TestCase
         static::assertArrayNotHasKey('href', self::attributes($output), $output);
     }
 
+    public function testUnquotedValuesOfNamesWithSpecialChars()
+    {
+        foreach (['a&b', 'a%b', '&b', '=b', 'a&#9;b', 'ab'] as $name) {
+            foreach (['z', 'x/y=z'] as $value) {
+                foreach (['', ' lang="en"', ' lang=e%20n'] as $attribute) {
+                    foreach (['<p ' . $name . '={value}' . $attribute . '>', '<p' . $attribute . ' ' . $name . '={value}>'] as $tag) {
+                        $output = (new AntiXSS())->xss_clean(\str_replace('{value}', $value . '&#32;class=evil', $tag) . self::FOUND);
+                        $attributes = self::attributes($output);
+                        static::assertCount($attribute === '' ? 1 : 2, $attributes, $output);
+                        static::assertSame($value . ' class=evil', $attributes[$name] ?? null, $output);
+                    }
+                }
+
+                // the quotes are not added in the middle of the value
+                $output = (new AntiXSS())->xss_clean('<p ' . $name . '=' . $value . '&amp;t lang=e%20n>' . self::FOUND);
+                static::assertSame('<p ' . $name . '="' . $value . '&amp;t" lang="e%20n">', $output);
+            }
+        }
+    }
+
     public function testAQuoteBehindAnUnknownNameIsNotTheStartOfAnUnquotedValue()
     {
         // "a&#9;" is no name for the filter, so the "b=" is a part of a value that it does not know
@@ -376,6 +396,26 @@ final class AttributeValueBreakoutTest extends \PHPUnit\Framework\TestCase
             $output = (new AntiXSS())->xss_clean('<p ' . $attributes . '>' . self::FOUND);
             static::assertLessThan(10.0, \microtime(true) - $start, $name);
             static::assertStringEndsWith('>', $output);
+        }
+    }
+
+    /**
+     * A name without a value is read once, and not again for every char of it.
+     */
+    public function testLongNamesNeedLinearRuntimeWithoutPcreJit()
+    {
+        $originalJit = \ini_get('pcre.jit');
+        \ini_set('pcre.jit', '0');
+
+        try {
+            foreach (['x', '&'] as $char) {
+                $start = \microtime(true);
+                $output = (new AntiXSS())->xss_clean('<a ' . \str_repeat($char, 150000) . ' title="a" href="foo">x</a>');
+                static::assertLessThan(5.0, \microtime(true) - $start, $char);
+                static::assertStringEndsWith(' title="a" href="foo">x</a>', $output);
+            }
+        } finally {
+            \ini_set('pcre.jit', (string) $originalJit);
         }
     }
 }
