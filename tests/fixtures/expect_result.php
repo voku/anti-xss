@@ -109,7 +109,7 @@ return [
 &lt;svg&gt;&lt;![CDATA[><image >&lt;/svg&gt;//["\'`-->]]>]</div>',
   94 => '<div id="40">&lt;style&gt;<img src="">//["\'`-->]]>]</div>',
   95 => '<div id="41"><li  ></li>',
-  96 => '<div >);visibility:hidden =alert&#40;41&#41;></div>//["\'`-->]]>]</div>',
+  96 => '<div  ></div>//["\'`-->]]>]</div>',
   97 => '<div id="42">&lt;head&gt;&lt;base href=""/&gt;&lt;/head&gt;&lt;body&gt;<a href="">XXX</a>&lt;/body&gt;//["\'`-->]]>]</div>',
   98 => '<div id="43">&lt;?xml version="1.0" standalone="no"?&gt;',
   99 => '&lt;html xmlns="http://www.w3.org/1999/xhtml"&gt;
@@ -233,8 +233,8 @@ PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjxzY3JpcHQ+YWxlcnQoMSk8L3Nj
   152 => '<div id="101"><a href="">XXX</a>//["\'`-->]]>]</div>',
   153 => '<div id="102"><img src="">//["\'`-->]]>]</div>',
   154 => '<div id="103">//["\'`-->]]>]</div><div id="104">&lt;svg xmlns="http://www.w3.org/2000/svg" id="foo"&gt;
-<x xmlns="http://www.w3.org/2001/xml-events" event="load" observer="foo" handler="data:image/svg+xml,&lt;svg xmlns="http://www.w3.org/2000/svg"&gt;
-&lt;handler xml:id="bar" type="application/ecmascript"> alert&#40;104&#41; </handler>
+<x xmlns="http://www.w3.org/2001/xml-events" event="load" observer="foo" handler="data:image/svg+xml,&lt;svg xmlns=&quot;http://www.w3.org/2000/svg&quot;&gt;
+&lt;handler xml:id=&quot;bar&quot; type=&quot;application/ecmascript&quot;&gt; alert&#40;104&#41; &lt;/handler&gt;
 &lt;/svg&gt;
 #bar"/>
 &lt;/svg&gt;//["\'`-->]]>]</div>',

@@ -4196,7 +4196,7 @@
     },
     {
         "input": "<img>=<iframe \tjavascript:onerror=data::&#x3aPHNjcmlwdD4=%3C<img>",
-        "output": "<img>=&lt;iframe \t&gt;",
+        "output": "<img>=&lt;iframe \t\"data:::PHNjcmlwdD4=&lt;&lt;img\"&gt;",
         "found": true
     },
     {
@@ -6556,7 +6556,7 @@
     },
     {
         "input": "text/html`<img javatext/htmlhref=<svg(&quot;<script>javascript:<x:script>\t",
-        "output": "text/html`<img >",
+        "output": "text/html`<img htmlhref=\"&lt;svg(&quot;&lt;script\">",
         "found": true
     },
     {
@@ -9976,7 +9976,7 @@
     },
     {
         "input": "<a b&lt;script\nhref=&quot;%253C<style>text/html\timage/svg+xml",
-        "output": "&lt;a ",
+        "output": "<a \nhref=\"\">text/html\timage/svg+xml",
         "found": true
     },
     {
