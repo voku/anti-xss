@@ -753,6 +753,100 @@ final class XssTest extends \PHPUnit\Framework\TestCase
         $antiXss->setReplacement('')->setStripe4byteChars(false);
     }
 
+    public function testStripe4byteCharsAlsoWithoutXss()
+    {
+        $testArray = [
+            // input => [with this option, without it]
+            'plain text'                         => ['plain text', 'plain text'],
+            ''                                   => ['', ''],
+            "spam \u{1F4A9} eggs"                => ['spam  eggs', "spam \u{1F4A9} eggs"],
+            "\u{1F600}"                          => ['', "\u{1F600}"],
+            "\u{1F600}\u{1F4A9}a\u{1F600}"       => ['a', "\u{1F600}\u{1F4A9}a\u{1F600}"],
+            "<b title=\"\u{1F600}x\">spam</b>"   => ['<b title="x">spam</b>', "<b title=\"\u{1F600}x\">spam</b>"],
+            // the first and the last 4-byte char, and one of every possible first byte
+            "a\u{10000}b\u{10FFFF}c"             => ['abc', "a\u{10000}b\u{10FFFF}c"],
+            "a\u{40000}b\u{80000}c\u{C0000}d"    => ['abcd', "a\u{40000}b\u{80000}c\u{C0000}d"],
+            // chars with up to 3 bytes are kept
+            "\u{7F}\u{E4}\u{7FF}\u{800}\u{FFEE}" => ["\u{7F}\u{E4}\u{7FF}\u{800}\u{FFEE}", "\u{7F}\u{E4}\u{7FF}\u{800}\u{FFEE}"],
+            // a character reference is ASCII only
+            'spam &#128512;'                     => ['spam &#128512;', 'spam &#128512;'],
+            // not valid UTF-8: the removal does not form a new 4-byte char
+            "a\xF0\x9F\u{1F600}\x98\x80b"        => ['ab', "a\xF0\x9F\u{1F600}\x98\x80b"],
+            "a\xF0\xF0\x9F\x98\x80\x9F\x98\x80b" => ['ab', "a\xF0\xF0\x9F\x98\x80\x9F\x98\x80b"],
+            // ISO-8859-1: "España"
+            "Espa\xF1a"                          => ["Espa\xF1a", "Espa\xF1a"],
+            "Espa\xF1"                           => ["Espa\xF1", "Espa\xF1"],
+        ];
+
+        foreach ($testArray as $before => $after) {
+            $antiXss = new AntiXSS();
+
+            static::assertSame($after[1], $antiXss->xss_clean((string) $before), 'default, testing: ' . $before);
+            static::assertFalse($antiXss->isXssFound(), 'default, testing: ' . $before);
+
+            $antiXss->setStripe4byteChars(true);
+            static::assertSame($after[0], $antiXss->xss_clean((string) $before), 'testing: ' . $before);
+            static::assertFalse($antiXss->isXssFound(), 'testing: ' . $before);
+        }
+
+        // an array of strings
+        $antiXss = (new AntiXSS())->setStripe4byteChars(true);
+        static::assertSame(
+            ['a' => 'spam ', 'b' => ['eggs', 'x']],
+            $antiXss->xss_clean(['a' => "spam \u{1F4A9}", 'b' => ['eggs', "\u{1F600}x"]])
+        );
+        static::assertFalse($antiXss->isXssFound());
+
+        // the type of the input is not changed
+        static::assertSame(123, $antiXss->xss_clean(123));
+        static::assertFalse($antiXss->isXssFound());
+    }
+
+    public function testStripe4byteCharsBeforeTheChecks()
+    {
+        // the removal forms an attribute that the filter removes
+        $antiXss = (new AntiXSS())->setStripe4byteChars(true);
+        static::assertSame('<b >spam</b>', $antiXss->xss_clean("<b on\u{1F600}foo=\"bar\">spam</b>"));
+        static::assertTrue($antiXss->isXssFound());
+
+        // the character reference in an attribute value that is decoded for the checks
+        static::assertSame(
+            '<b title="&#128512;" >spam</b>',
+            $antiXss->xss_clean('<b title="&#128512;" onfoo="bar">spam</b>')
+        );
+        static::assertTrue($antiXss->isXssFound());
+
+        // the string needs more passes than "MAX_MAIN_LOOP_PASSES": character references are decoded in the last step
+        $nested = \str_repeat('window', 50) . 'window.location' . \str_repeat('.location', 50);
+        foreach ([[true, 'bx/bspam  '], [false, "bx/bspam \u{1F600} "]] as list($stripe4byteChars, $expected)) {
+            $antiXss = (new AntiXSS())->setStripe4byteChars($stripe4byteChars);
+            $output = $antiXss->xss_clean('<b>x</b>spam &#128512; ' . $nested);
+            static::assertSame($expected, \substr($output, 0, \strlen($expected)));
+            static::assertTrue($antiXss->isXssFound());
+        }
+    }
+
+    public function testStripe4byteCharsRuntime()
+    {
+        $antiXss = (new AntiXSS())->setStripe4byteChars(true);
+
+        foreach ([
+            [\str_repeat("a\u{1F600}", 100000), \str_repeat('a', 100000)],
+            // nested parts of 4-byte chars
+            [\str_repeat("\xF0", 100000) . \str_repeat("\x98", 300000), ''],
+            // only first bytes
+            [\str_repeat("\xF1a", 100000), \str_repeat("\xF1a", 100000)],
+        ] as list($before, $after)) {
+            $start = \microtime(true);
+            $output = $antiXss->xss_clean($before);
+            $duration = \microtime(true) - $start;
+
+            static::assertTrue($after === $output);
+            static::assertFalse($antiXss->isXssFound());
+            static::assertLessThan(5.0, $duration);
+        }
+    }
+
     public function testXssCleanStringArray()
     {
         // init

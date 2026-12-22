@@ -579,6 +579,9 @@ Set the option to stripe 4-Byte chars.
 <p>
 <br />
 INFO: use it if your DB (MySQL) can't use "utf8mb4" -> preventing stored XSS-attacks
+<br />
+INFO: The chars (e.g. emojis) are removed from every string, also if no XSS was found. Only removing these chars
+      is no XSS, so "isXssFound()" still returns "false" in this case.
 </p>
 
 **Parameters:**
