@@ -6,6 +6,7 @@ Backport of two security fixes from 4.2.0, for projects that can not use 4.2 yet
 
 - security: the attribute filters also run on the original string, if nothing was found in the decoded copy: an encoded char in an attribute value (e.g. `&quot;`, `&#62;`, `%22` or a no-break space) can end the value or the tag in the decoded copy, but not in the browser, so that e.g. `<p a=&quot; ongesturechange=location=name b=&quot;>` was returned unchanged with "isXssFound() === false" (4.1.50 did not fix the event handler bypass completely)
 - security: event handler attributes are also removed from tags with a name that starts with ":", "_" or a non-ASCII char (e.g. `<é:p ongesturestart="...">`), which are tags for the XML parser of XHTML pages
+- tests: an invalid UTF-8 byte in the string does not skip the check of the original string
 
 INFO: the other fixes of 4.2.0 are not part of this release, please update to 4.2 if possible.
 

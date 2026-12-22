@@ -2904,6 +2904,18 @@ nodeValue+outerHTML>/*click me', $str);
         static::assertSame('<p a=&#62; >x</p>', $antiXss->xss_clean('<p a=&#62; style=position:fixed>x</p>'));
         static::assertTrue($antiXss->isXssFound());
 
+        // an invalid UTF-8 byte anywhere in the string must not skip the check (the regexes for the evil attributes need
+        // valid UTF-8, so it is replaced by U+FFFD for them)
+        foreach ([
+            "<p a=&#62; style=position:fixed>x\xFF</p>"             => "<p a=&#62; >x\u{fffd}</p>",
+            "<p a=&#62; style=position:fixed title=\xC3>x</p>"      => "<p a=&#62;  title=\u{fffd}>x</p>",
+            "caf\xE9 <p a=%3E shadowrootmode=open>&lt;b&gt;x</p>"   => "caf\u{fffd} <p a=%3E >&lt;b&gt;x</p>",
+        ] as $payload => $expected) {
+            $antiXss = new AntiXSS();
+            static::assertSame($expected, $antiXss->xss_clean($payload), \bin2hex($payload));
+            static::assertTrue($antiXss->isXssFound(), \bin2hex($payload));
+        }
+
         // array values are checked the same way
         $antiXss = new AntiXSS();
         static::assertSame(['ok', '<p a=%3E >x</p>'], $antiXss->xss_clean(['ok', '<p a=%3E ongesturestart=alert`1`>x</p>']));
