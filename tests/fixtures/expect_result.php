@@ -336,7 +336,7 @@ Same effect with
 </image>
 &lt;/svg&gt;//["\'`-->]]>]</div>',
   181 => '<div id="133">&lt;!-- `<img/>//["\'`--&gt;]]>]</div>',
-  182 => '<div id="134"><xmp>
+  182 => '<div id="134">&lt;xmp>
 &lt;%
 &lt;/xmp&gt;
 &lt;img alt=\'%&gt;&lt;/xmp&gt;&lt;img \'&gt;
@@ -377,14 +377,14 @@ XXX
   191 => '<x/>&lt;title&gt;&amp;lt;/title&amp;gt;&amp;lt;img src=1 =alert&#40;1&#41;&gt;',
   192 => '&lt;svg&gt;</p>&lt;textarea&gt;&lt;title&gt;&lt;style&gt;&lt;/textarea&gt;<img >&lt;/style&gt;&lt;/title&gt;&lt;/svg&gt;',
   193 => '&lt;math&gt;</p>&lt;textarea&gt;<mi>&lt;style&gt;&lt;/textarea&gt;<img ></mi>&lt;/math&gt;',
-  194 => '&lt;svg&gt;</p>&lt;title&gt;<template>&lt;style&gt;&lt;/title&gt;<img >',
-  195 => '&lt;math&gt;</br>&lt;textarea&gt;<mtext><template>&lt;style&gt;&lt;/textarea&gt;<img >',
+  194 => '&lt;svg&gt;</p>&lt;title&gt;&lt;template>&lt;style&gt;&lt;/title&gt;<img >',
+  195 => '&lt;math&gt;</br>&lt;textarea&gt;<mtext>&lt;template>&lt;style&gt;&lt;/textarea&gt;<img >',
   196 => '&lt;form&gt;&lt;input name=namespaceURI&gt;',
   197 => '&lt;svg&gt;</p>&lt;math&gt;&lt;title&gt;&lt;style&gt;<img >&lt;/style&gt;&lt;/title&gt;',
   198 => '&lt;svg&gt;</p>&lt;style&gt;<g title="&lt;/style&gt;&lt;img >">',
   199 => '&lt;svg&gt;<foreignobject><p>&lt;style&gt;<p title="&lt;/style&gt;&lt;iframe ">&lt;/style&gt;',
   200 => '&lt;math&gt;<annotation-xml encoding="text/html"><p>&lt;style&gt;<p title="&lt;/style&gt;&lt;iframe ">&lt;/style&gt;',
-  201 => '<xmp>&lt;svg&gt;<b>&lt;style&gt;<b title=\'&lt;/style&gt;&lt;img>\'>',
-  202 => '<noembed>&lt;svg&gt;<b>&lt;style&gt;<b title=\'&lt;/style&gt;&lt;img>\'>',
+  201 => '&lt;xmp>&lt;svg&gt;<b>&lt;style&gt;<b title=\'&lt;/style&gt;&lt;img>\'>',
+  202 => '&lt;noembed>&lt;svg&gt;<b>&lt;style&gt;<b title=\'&lt;/style&gt;&lt;img>\'>',
   203 => ' ',
 ];

@@ -559,6 +559,7 @@ final class AntiXSS
         'embed',
         'eval',
         'expression',
+        'fencedframe',
         'form',
         'frameset',
         'frame',
@@ -568,6 +569,7 @@ final class AntiXSS
         'ilayer',
         'iframe',
         'input',
+        'install',
         'button',
         'select',
         'isindex',
@@ -591,6 +593,7 @@ final class AntiXSS
         'video',
         'source',
         'svg',
+        'usermedia',
         'xml',
     ];
 
@@ -1652,8 +1655,36 @@ final class AntiXSS
             }
         }
         if (\count($replaceNeverAllowedCall) > 0) {
+            $colon = '(?:\s|' . self::ENCODED_URL_WHITESPACE_REGEX . ')*+(?::|&colon;|&\#0*+58;?|&\#x0*+3a;?)';
+
+            // only words behind the ":" is text, e.g. "JavaScript: The Good Parts"
+            $keepText = '(?!\s[\p{L}\p{N}\s]*$)';
+
+            // But a string that starts with "javascript:" is also a URL, and e.g. "javascript: name" is code. So here
+            // the words are only text, if they are no code:
+            // - two words in a row are a syntax error, if the first one is no operator (e.g. "new") and the second one
+            //   is not "in" / "instanceof"; the browser removes tabs and newlines from a URL, so they are no space,
+            //   and "\p{L}{2}" because of e.g. "x%2520e1": "x%20e1" is a number for the browser
+            // - otherwise only one line without "new", and one word alone must not start with a lower case letter
+            //   (e.g. "JavaScript: Basics", but not the variable "name")
+            $space = '[^\S\t\r\n\x{2028}\x{2029}]';
+            $syntaxError = '(?:\s*+|[\p{L}\p{N}\s]*?' . $space . ')'
+                . '(?!(?-i:new|typeof|void|delete|throw|in|instanceof|var|let)' . $space . ')[\p{L}\p{N}]++' . $space . '++'
+                . '(?!(?-i:in|instanceof)' . $space . ')\p{L}{2}[\p{L}\p{N}]*+(?=' . $space . '|\s*$)';
+            $title = '\s*+(?!(?-i:\p{Ll})[\p{L}\p{N}]*+\s*$)'
+                . '(?:(?!(?-i:new)' . $space . ')[\p{L}\p{N}]++' . $space . '*+)*+\s*$';
+            if (
+                \preg_match(
+                    '#^\s*+(?:' . ($hasCharacterReferences ? $this->_never_allowed_call_string_encoded_regex('javascript') : 'javascript') . ')'
+                    . $colon . '(?!' . $syntaxError . '|' . $title . ')#iu',
+                    $str
+                ) !== 0
+            ) {
+                $keepText = '';
+            }
+
             $tmp = \preg_replace(
-                '#([^\p{L}]|^)(?:' . \implode('|', $replaceNeverAllowedCall) . ')(?:\s|' . self::ENCODED_URL_WHITESPACE_REGEX . ')*+(?::|&colon;|&\#0*+58;?|&\#x0*+3a;?)(?!\s[\p{L}\p{N}\s]*$)(?:.*?([/\\\;()\'">]|$))#ius',
+                '#([^\p{L}]|^)(?:' . \implode('|', $replaceNeverAllowedCall) . ')' . $colon . $keepText . '(?:.*?([/\\\;()\'">]|$))#ius',
                 '$1' . $this->_replacement . '$2',
                 $str
             );
@@ -4455,6 +4486,10 @@ final class AntiXSS
      *       Runtime: a scan stops at a "before attribute name" position that an earlier scan already reached (the
      *       rest of the tag is the same), and a start inside of an already scanned tag name has the same result. If
      *       the scanned bytes still exceed a linear budget, every "<" from there on is encoded ("fail closed").
+     *
+     *       "<xmp>", "<noembed>", "<noframes>" and "<template>" are also encoded, if their end tag is missing: the
+     *       end tags of the page around the output do not close them, so the rest of the page would be hidden. This
+     *       check uses PCRE, if it fails, every "<" that is not known to be closed is encoded ("fail closed").
      * </p>
      *
      * @param string $str
@@ -4463,6 +4498,43 @@ final class AntiXSS
      */
     private function _encode_open_html_tags($str)
     {
+        $tagNames = \array_diff(['xmp', 'noembed', 'noframes', 'template'], $this->_do_not_close_html_tags);
+        $regexTagsToClose = '~<(?=(?:' . \implode('|', $tagNames) . ')[ \t\r\n\f/>])~i';
+        if ($tagNames !== [] && \preg_match($regexTagsToClose, $str) !== 0) {
+            // Read the tokens like WHATWG HTML, "Tokenization": this stops at the first tag, comment or text-only tag
+            // that is still open at the end of the string, so all of these tags in front of this position are closed.
+            $attributes = '(?:[ \t\r\n\f/]++|[^ \t\r\n\f/>][^ \t\r\n\f/>=]*+(?:[ \t\r\n\f]*+=[ \t\r\n\f]*+(?:"[^"]*+"|\'[^\']*+\'|(?!["\'])[^ \t\r\n\f>]*+)|(?![ \t\r\n\f]*+=)))*+>';
+            $textOnlyTags = '(?:iframe|noembed|noframes|noscript|script|style|textarea|title|xmp)(?=[ \t\r\n\f/>])';
+            $regexTokens = '~\G(?:'
+                . '[^<]++|<(?![a-z/!?])|</>' // text
+                . '|<!--(?:-?+>|.*?--!?+>)|<(?:!(?!--)|\?|/(?![a-z>]))[^>]*+>' // comment
+                . '|<(?<textOnlyTag>' . $textOnlyTags . ')' . $attributes . '.*?</\k<textOnlyTag>(?=[ \t\r\n\f/>])' . $attributes
+                . '|<(?!template[ \t\r\n\f/>]|' . $textOnlyTags . ')[a-z][^ \t\r\n\f/>]*+' . $attributes // start tag
+                . '|</(?!template[ \t\r\n\f/>])[a-z][^ \t\r\n\f/>]*+' . $attributes // end tag
+                . ')*+(?<template><(?<end>/?+)template(?=[ \t\r\n\f/>])' . $attributes . ')?+~is';
+
+            $closedUntil = 0;
+            $openTemplates = [];
+            while (\preg_match($regexTokens, $str, $matches, \PREG_OFFSET_CAPTURE, $closedUntil) === 1) {
+                $closedUntil += \strlen($matches[0][0]);
+                if (!isset($matches['template'], $matches['end'])) {
+                    break;
+                }
+
+                if ($matches['end'][0] === '/') {
+                    \array_pop($openTemplates);
+                } else {
+                    $openTemplates[] = $matches['template'][1];
+                }
+            }
+            $closedUntil = $openTemplates[0] ?? $closedUntil;
+
+            // INFO: all of them, because if e.g. "<template title='<xmp>'>" is encoded, "<xmp>" becomes a tag
+            $strOpen = (string) \substr($str, $closedUntil);
+            $strTmp = \preg_replace($regexTagsToClose, '&lt;', $strOpen);
+            $str = \substr($str, 0, $closedUntil) . ($strTmp ?? \str_replace('<', '&lt;', $strOpen));
+        }
+
         $length = \strlen($str);
         $whitespace = " \t\n\f\r";
         $budget = 8 * $length + 4096;
