@@ -1,5 +1,14 @@
 # Changelog
 
+### 4.1.51 (unreleased)
+
+Backport of two security fixes from 4.2.0, for projects that can not use 4.2 yet (e.g. Laravel, which requires "voku/portable-ascii" ^2).
+
+- security: the attribute filters also run on the original string, if nothing was found in the decoded copy: an encoded char in an attribute value (e.g. `&quot;`, `&#62;`, `%22` or a no-break space) can end the value or the tag in the decoded copy, but not in the browser, so that e.g. `<p a=&quot; ongesturechange=location=name b=&quot;>` was returned unchanged with "isXssFound() === false" (4.1.50 did not fix the event handler bypass completely)
+- security: event handler attributes are also removed from tags with a name that starts with ":", "_" or a non-ASCII char (e.g. `<é:p ongesturestart="...">`), which are tags for the XML parser of XHTML pages
+
+INFO: the other fixes of 4.2.0 are not part of this release, please update to 4.2 if possible.
+
 ### 4.1.50 (2026-11-19)
 
 - security: "xss_clean()" fails closed, if PCRE fails (e.g. "pcre.backtrack_limit" exhausted, also with "pcre.jit" disabled): before, e.g. "pcre.jit=0" + "pcre.backtrack_limit=1" returned '<script>alert(1)</script>' unchanged with "isXssFound() === false", because a failed "preg_replace()" erased the string before the backup (also inside "portable-utf8", e.g. "UTF8::rawurldecode()" / "UTF8::remove_invisible_characters()"), and other steps kept the unfiltered string ("$tmp ?? $str"); every PCRE call on the cleaning path was checked: a failed guard now runs its step, a failed removal uses a non-regex fallback ("_failClosedRemoveAttributesByName()" or the one terminal fallback "_failClosedNeutralize()": decode character references, remove ":", "+" and control chars, HTML-encode everything incl. every remaining "&", so that the result has no tag and no URL scheme, also in a quoted attribute), the "portable-utf8" calls are checked via "preg_last_error()", and "%uXXXX" is decoded without PCRE (a failure in "portable-utf8" there was hidden by a later successful PCRE call)
