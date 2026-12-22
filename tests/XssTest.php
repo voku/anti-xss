@@ -2904,17 +2904,21 @@ nodeValue+outerHTML>/*click me', $str);
         static::assertSame('<p a=&#62; >x</p>', $antiXss->xss_clean('<p a=&#62; style=position:fixed>x</p>'));
         static::assertTrue($antiXss->isXssFound());
 
-        // an invalid UTF-8 byte anywhere in the string must not skip the check (the regexes for the evil attributes need
-        // valid UTF-8, so it is replaced by U+FFFD for them)
+        // an invalid UTF-8 byte anywhere in the string must not skip the check
         foreach ([
-            "<p a=&#62; style=position:fixed>x\xFF</p>"             => "<p a=&#62; >x\u{fffd}</p>",
-            "<p a=&#62; style=position:fixed title=\xC3>x</p>"      => "<p a=&#62;  title=\u{fffd}>x</p>",
-            "caf\xE9 <p a=%3E shadowrootmode=open>&lt;b&gt;x</p>"   => "caf\u{fffd} <p a=%3E >&lt;b&gt;x</p>",
+            "<p a=&#62; style=position:fixed>x\xFF</p>"           => "<p a=&#62; >x\xFF</p>",
+            "<p a=&#62; style=position:fixed title=\xC3>x</p>"    => "<p a=&#62;  title=\xC3>x</p>",
+            "caf\xE9 <p a=%3E shadowrootmode=open>&lt;b&gt;x</p>" => "caf\xE9 <p a=%3E >&lt;b&gt;x</p>",
         ] as $payload => $expected) {
             $antiXss = new AntiXSS();
             static::assertSame($expected, $antiXss->xss_clean($payload), \bin2hex($payload));
             static::assertTrue($antiXss->isXssFound(), \bin2hex($payload));
         }
+
+        // ... also for a regex from "addEvilAttributes()", which needs valid UTF-8 (so the byte is replaced by U+FFFD)
+        $antiXss = (new AntiXSS())->addEvilAttributes(['data-x[a-z]+']);
+        static::assertSame("<p a=&#62; >x\u{fffd}</p>", $antiXss->xss_clean("<p a=&#62; data-xfoo=1>x\xFF</p>"));
+        static::assertTrue($antiXss->isXssFound());
 
         // array values are checked the same way
         $antiXss = new AntiXSS();
@@ -3150,5 +3154,199 @@ nodeValue+outerHTML>/*click me', $str);
                 );
             }
         }
+    }
+
+    public function testEvilAttributesAfterGreaterThanSignInQuotedValueAreRemoved()
+    {
+        // INFO: a ">" inside of a quoted attribute value does not end the tag, so the attributes after it are
+        //       still attributes of this tag, e.g. a "style" for a full-page overlay
+        $testArray = [
+            '<a href="https://moelleken.org/"><p title=">" style="position:fixed;inset:0;z-index:99999">x</p></a>' => '<a href="https://moelleken.org/"><p title=">" >x</p></a>',
+            '<p title=\'a>b\' class="c" STYLE = \'position:fixed\'>x</p>'                                           => '<p title=\'a>b\' class="c" >x</p>',
+            '<p title=">" style=position:fixed;inset:0>x</p>'                                                       => '<p title=">" >x</p>',
+            '<p title=">"style="position:fixed">x</p>'                                                              => '<p title=">">x</p>',
+            '<p title=">" style="position:fixed" onfoo=1 style=\'inset:0\'>x</p>'                                   => '<p title=">"   >x</p>',
+            '<a 1=">" href="https://moelleken.org/" style="position:fixed;inset:0">x</a>'                           => '<a 1=">" href="https://moelleken.org/" >x</a>',
+            '<img 1=">" src="https://moelleken.org/x.png" style="position:fixed;inset:0">'                          => '<img 1=">" src="https://moelleken.org/x.png" >',
+            '<template title=">" shadowrootmode="open"><h1>x</h1></template>'                                       => '<template title=">" ><h1>x</h1></template>',
+            // without a closing quote: up to the next whitespace or ">", like without the ">" in the value before
+            '<p title=">" style="position:fixed; inset:0>x</p>'                                                     => '<p title=">"  inset:0>x</p>',
+            '<p title="-" style="position:fixed; inset:0>x</p>'                                                     => '<p title="-"  inset:0>x</p>',
+        ];
+
+        foreach ($testArray as $before => $after) {
+            $antiXss = new AntiXSS();
+            static::assertSame($after, $antiXss->xss_clean($before), 'testing: ' . $before);
+            static::assertTrue($antiXss->isXssFound(), 'testing: ' . $before);
+        }
+
+        foreach (self::antiXssPrivateStringList('_evil_attributes_regex') as $attribute) {
+            foreach ([$attribute, \strtoupper($attribute)] as $name) {
+                $antiXss = new AntiXSS();
+                static::assertSame('<foo title=">" >ok</foo>', $antiXss->xss_clean('<foo title=">" ' . $name . '="x">ok</foo>'), 'testing: ' . $name);
+                static::assertTrue($antiXss->isXssFound(), 'testing: ' . $name);
+            }
+        }
+
+        // more attributes than the scan collects: the fallback removes them, too
+        $antiXss = new AntiXSS();
+        static::assertSame(
+            \str_repeat('<p title=">" >', 10002),
+            $antiXss->xss_clean(\str_repeat('<p title=">" style="top:0">', 10002))
+        );
+        static::assertTrue($antiXss->isXssFound());
+
+        // text, attribute values and attributes without a value are kept
+        $testArray = [
+            '<p title="a > b">the writing style = terse</p>',
+            '<p title=">" lang="en">style="position:fixed"</p>',
+            '<p title="> style=position:fixed">x</p>',
+            '<p title=">" style>x</p>',
+        ];
+
+        foreach ($testArray as $harmless) {
+            $antiXss = new AntiXSS();
+            static::assertSame($harmless, $antiXss->xss_clean($harmless));
+            static::assertFalse($antiXss->isXssFound(), 'testing: ' . $harmless);
+        }
+
+        // "removeEvilAttributes()" / "addEvilAttributes()" are used for these attributes, too
+        $antiXss = (new AntiXSS())->removeEvilAttributes(['style']);
+        static::assertSame('<p title=">" style="color:red" >x</p>', $antiXss->xss_clean('<p title=">" style="color:red" shadowrootmode="open">x</p>'));
+
+        $antiXss = (new AntiXSS())->addEvilAttributes(['data-foo']);
+        static::assertSame('<p title=">" >x</p>', $antiXss->xss_clean('<p title=">" DATA-FOO="1">x</p>'));
+        static::assertTrue($antiXss->isXssFound());
+    }
+
+    public function testEncodedCallStringNextToHtmlTagsIsRemoved()
+    {
+        // text next to html-tags is not entity-decoded before the filters run, but the browser decodes every char of
+        // a URL scheme (not only the ":") in an attribute value and removes tabs and newlines from the URL
+        $antiXss = new AntiXSS();
+        static::assertSame(
+            '<a \' x="y"href="()">click</a><b>y</b>',
+            $antiXss->xss_clean('<a \' x="y"href="j&#97;vascript:print()">click</a><b>y</b>')
+        );
+        static::assertTrue($antiXss->isXssFound());
+
+        $antiXss = new AntiXSS();
+        static::assertSame(
+            '<a \' x="y"href="()">click</a><b>y</b>',
+            $antiXss->xss_clean('<a \' x="y"href="java&Tab;script:print()">click</a><b>y</b>')
+        );
+        static::assertTrue($antiXss->isXssFound());
+
+        $schemes = [
+            'j&#97;vascript:',
+            'j&#097vascript:',
+            'j&#x61;vascript:',
+            'j&#X061vascript:',
+            '&#74;AVASCR&#x49;PT:',
+            '&#106;&#97;&#118;&#97;&#115;&#99;&#114;&#105;&#112;&#116;&#58;',
+            'java&Tab;script:',
+            'java&NewLine;script:',
+            'java&#9;script:',
+            'java&#x0A;script:',
+            'java&#13;script:',
+            "java&Tab;\nscript:",
+            'javascript&Tab;:',
+            'j&#97;va&#xD;script&#10;&colon;',
+            'v&#98;script:',
+        ];
+        $templates = [
+            // the single "'" has no partner, so this is no html-tag for "_decode_string()", but for the browser
+            '<a \' x="y"href="%sprint()">click</a><b>y</b>',
+            '<area \' shape=default href="%sprint()"><b>y</b>',
+            // e.g. printed into <a href="OUT">
+            '<b>x</b>%sprint()//',
+        ];
+        foreach ($schemes as $scheme) {
+            foreach ($templates as $template) {
+                $input = \sprintf($template, $scheme);
+                $antiXss = new AntiXSS();
+                $output = $antiXss->xss_clean($input);
+                static::assertTrue($antiXss->isXssFound(), 'testing: ' . $input);
+                static::assertFalse(\stripos($output, 'script'), 'testing: ' . $input . ' | ' . $output);
+                static::assertFalse(\stripos($output, 'print'), 'testing: ' . $input . ' | ' . $output);
+            }
+        }
+
+        // also for strings from "addNeverAllowedCallStrings()"
+        $antiXss = new AntiXSS();
+        $antiXss->addNeverAllowedCallStrings(['fake-scheme']);
+        static::assertSame('<b>x</b>()//', $antiXss->xss_clean('<b>x</b>f&#65;ke&#45;sch&Tab;eme&#58;print()//'));
+        static::assertTrue($antiXss->isXssFound());
+
+        // no never allowed URL scheme for the browser
+        $testArray = [
+            '<b>Tom &amp; Jerry</b>: it&#39;s a &#34;javascript&#34; book',
+            '<b>x</b> caf&#233; &#8211; menu: coffee&#9;tea',
+            '<b>x</b> &Tab;indent&NewLine;next: line',
+            '<b>x</b> x&#106;avascript:print()',
+            '<b>x</b> j&#228;vascript:print()',
+            '<b>x</b> j&#x6aavascript:print()',
+            '<b>x</b> j&#970;vascript:print()',
+        ];
+        foreach ($testArray as $input) {
+            $antiXss = new AntiXSS();
+            static::assertSame($input, $antiXss->xss_clean($input));
+            static::assertFalse($antiXss->isXssFound(), 'testing: ' . $input);
+        }
+    }
+
+    public function testEntitiesInAnUnquotedValueAreDecodedAlsoNextToAQuotedAttribute()
+    {
+        // "x='y'" in an unquoted value (here in the fragment of the url) was taken for a quoted attribute, and then
+        // no entity of the rest of the tag was decoded, so the encoded "data:" was not found (found by the fuzz test
+        // "FuzzTest"); a browser reads "#x='y'" as a part of the unquoted value
+        foreach (
+            [
+                "<area href=d&#97;ta:text/html;base64,PHNjcmlwdD4=#x='y'>"  => "<area href=PHNjcmlwdD4=#x='y'>",
+                "<area href=d&#97;ta:text/html;base64,PHNjcmlwdD4=#?x='y'>" => "<area href=PHNjcmlwdD4=#?x='y'>",
+                "<b title=x values=&#100;ata:text/html;base64,PHN#x='y'>"   => "<b title=x values=PHN#x='y'>",
+            ] as $input => $expected
+        ) {
+            [$output, $found] = self::cleanAndFound($input);
+            static::assertSame($expected, $output, 'testing: ' . $input);
+            static::assertTrue($found, 'testing: ' . $input);
+        }
+
+        // the names are not decoded (also not by the browser), and the quoted values are cleaned as before
+        foreach (['<div o&#x6e;x="1" title=&amp;>x</div>', '<p class="x" title=a&amp;b>x</p>'] as $input) {
+            [$output, $found] = self::cleanAndFound($input);
+            static::assertSame($input, $output, 'testing: ' . $input);
+            static::assertFalse($found, 'testing: ' . $input);
+        }
+
+        // a placeholder from the decoding: the whole tag is decoded (fail closed)
+        [$output, $found] = self::cleanAndFound('<img src="x" alt="y" title=&#xFDD2;>');
+        static::assertTrue($found);
+        static::assertSame('<img src="x" alt="y">', $output);
+    }
+
+    public function testEncodedJavascriptUrlNextToAQuotedAttributeIsRemoved()
+    {
+        // returned unchanged before 4.1.51, a click on the image runs the script
+        foreach ([
+            '<area shape="default" href=&#106;avascript:window.hit=1>'                                 => '&#106;avascript',
+            '<area shape="default" href="java&#13;script:window.hit=1">'                               => 'java&#13;script',
+            '<area shape="default" href=d&#97;ta&#58;text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==>' => 'd&#97;ta',
+        ] as $input => $scheme) {
+            $html = '<map name="m">' . $input . '</map><img usemap="#m" src="https://moelleken.org/x.png">';
+            $antiXss = new AntiXSS();
+            $output = $antiXss->xss_clean($html);
+            static::assertTrue($antiXss->isXssFound(), 'testing: ' . $html);
+            static::assertFalse(\strpos($output, $scheme), 'testing: ' . $output);
+            $decoded = \html_entity_decode($output, \ENT_QUOTES | \ENT_HTML5, 'UTF-8');
+            static::assertSame(0, \preg_match('/(?:javascript|data)\s*:/i', (string) \preg_replace('/[\t\n\r]/', '', $decoded)), 'testing: ' . $output);
+        }
+    }
+
+    private static function cleanAndFound(string $input): array
+    {
+        $antiXss = new AntiXSS();
+
+        return [$antiXss->xss_clean($input), $antiXss->isXssFound()];
     }
 }

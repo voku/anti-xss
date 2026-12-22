@@ -45,6 +45,18 @@ final class AntiXSS
      */
     private const MAX_NESTED_CLEAN_DEPTH = 2;
 
+    /**
+     * Regex for an encoded tab or newline: the browser removes these chars from a URL (like the not encoded ones),
+     * so they can be anywhere in a URL scheme like "javascript:".
+     */
+    private const ENCODED_URL_WHITESPACE_REGEX = '&tab;|&newline;|&\#0*+(?:9|10|13)(?:;|(?![0-9]))|&\#x0*+[9ad](?:;|(?![0-9a-f]))';
+
+    /**
+     * Placeholder for a quoted attribute, while the rest of a tag is decoded (see "_decode_entity()"), also a
+     * Unicode non-character.
+     */
+    private const PLACEHOLDER_QUOTED_ATTRIBUTE = "\u{FDD2}";
+
     const VOKU_ANTI_XSS_GT = 'voku::anti-xss::gt';
 
     /**
@@ -629,6 +641,19 @@ final class AntiXSS
     private $_cache_can_short_circuit_evil_attributes = true;
 
     /**
+     * The "_evil_attributes_regex" entries that are a plain attribute name and not a regex (lowercase name => true),
+     * so that "_remove_event_handler_attributes()" can find them with the rules of the HTML tokenizer, too.
+     *
+     * @var array<string, true>
+     */
+    private $_cache_evil_attributes_names = [];
+
+    /**
+     * @var array<string, string>
+     */
+    private $_cache_never_allowed_call_strings_encoded_regex = [];
+
+    /**
      * Event handler attributes that were explicitly allowed via "removeNeverAllowedOnEventsAfterwards()"
      * (lowercase name => true), so that "_remove_event_handler_attributes()" keeps them, too.
      *
@@ -763,28 +788,61 @@ final class AntiXSS
             &&
             $this->_nested_clean_depth < self::MAX_NESTED_CLEAN_DEPTH
         ) {
-            $strCopy = $str;
-            $matchesTmp = [];
-            while ($matched = \preg_match("/[?|&]?[\p{L}\d_\-\[\]]+\s*=\s*([\"'])(?<attr>[^\1]*?)\\1/u", $strCopy, $matches)) {
-                $matchesTmp[] = $matches;
-                $strCopy = \str_replace($matches[0], '', $strCopy);
+            // INFO: "(?<![\p{L}...])" -> an attribute name only starts at its first char, otherwise every char of a long
+            //       name (or unquoted value) is a new start, that reads the rest of it (quadratic runtime without PCRE-JIT)
+            $matchesTmp = $this->_find_quoted_attributes("[?|&]?(?<![\p{L}\d_\-\[\]])[\p{L}\d_\-\[\]]+\s*=\s*([\"'])(?<attr>[^\1]*?)\\1", 'attr', $str, $strMasked, $quotedAttributes);
 
-                if (\substr_count($strCopy, '"') <= 1 && \substr_count($strCopy, '\'') <= 1) {
-                    break;
-                }
-            }
-
-            if ($matched === false) {
-                // PCRE failed (e.g. a value of ~1 MB exhausted the "pcre.backtrack_limit"): fail closed, the attributes
-                // behind the failure were not collected, so the whole tag is decoded below
+            if ($matchesTmp === null) {
+                // PCRE failed: fail closed (the attributes behind the failure were not collected, so the whole tag is
+                // decoded below, like a tag without quoted attributes)
                 $this->_xss_found = true;
-            } elseif ($strCopy !== $str) {
+            } elseif ($matchesTmp !== []) {
                 $needProtection = false;
-                foreach ($matchesTmp as $matches) {
-                    if ($matches['attr'] !== '') {
+
+                // The html entities in the unquoted values of the tag (outside of the quoted attributes) are decoded
+                // once, like the browser does it. Otherwise a match in an unquoted value hid every entity of the tag
+                // from the next rules, e.g. the encoded "data:" in '<area href=d&#97;ta:...#x=\'y\'>' (a browser reads
+                // "#x='y'" as a part of the unquoted value).
+                //
+                // INFO: an unquoted value ends at whitespace or ">" (so a placeholder can be in it), the names are not
+                //       decoded (also not by the browser, e.g. "o&#x6e;click=" is no event handler), the values are not
+                //       url-decoded (also not by the browser), and if the decoding returns another number of
+                //       placeholders (e.g. from "&#xFDD2;"), then the whole tag is decoded (fail closed)
+                if (\strpos($strMasked, '&') !== false) {
+                    $strMasked = (string) \preg_replace_callback(
+                        '/=[\t\n\f\r ]*+\K[^\t\n\f\r >"\'][^\t\n\f\r >]*+/',
+                        function ($matches) {
+                            if (\strpos($matches[0], '&') === false) {
+                                return $matches[0];
+                            }
+
+                            $value = \str_replace(['&lt;', '&gt;'], [self::VOKU_ANTI_XSS_LT, self::VOKU_ANTI_XSS_GT], $matches[0]);
+                            $value = $this->_entity_decode(\html_entity_decode($value, \ENT_QUOTES | \ENT_HTML5, 'UTF-8'));
+
+                            return \str_replace([self::VOKU_ANTI_XSS_LT, self::VOKU_ANTI_XSS_GT], ['&lt;', '&gt;'], $value);
+                        },
+                        $strMasked
+                    );
+
+                    $parts = \explode(self::PLACEHOLDER_QUOTED_ATTRIBUTE, $strMasked);
+                    if (\count($parts) !== \count($quotedAttributes) + 1) {
+                        $this->_xss_found = true;
+
+                        $needProtection = true;
+                        $matchesTmp = [];
+                    } else {
+                        $str = $parts[0];
+                        foreach ($quotedAttributes as $i => $quotedAttribute) {
+                            $str .= $quotedAttribute . $parts[$i + 1];
+                        }
+                    }
+                }
+
+                foreach ($matchesTmp as $attr) {
+                    if ($attr !== '') {
                         $tmpAntiXss = $this->_clone_for_nested_clean();
 
-                        $urlPartClean = $tmpAntiXss->xss_clean((string) $matches['attr']);
+                        $urlPartClean = $tmpAntiXss->xss_clean($attr);
 
                         if ($tmpAntiXss->isXssFound() === true) {
                             $this->_xss_found = true;
@@ -793,7 +851,7 @@ final class AntiXSS
                             $urlPartClean = $this->_rawurldecode($urlPartClean);
                             $urlPartClean = \str_replace([self::VOKU_ANTI_XSS_LT, self::VOKU_ANTI_XSS_GT], ['&lt;', '&gt;'], $urlPartClean);
 
-                            $str = \str_ireplace($matches['attr'], $urlPartClean, $str);
+                            $str = \str_ireplace($attr, $urlPartClean, $str);
                         }
                     }
                 }
@@ -820,6 +878,65 @@ final class AntiXSS
         ++$tmpAntiXss->_nested_clean_depth;
 
         return $tmpAntiXss;
+    }
+
+    /**
+     * Find the quoted attributes of a html-tag in one pass over the string.
+     *
+     * <p>
+     * <br />
+     * INFO: This replaces a loop that removed every found attribute from the string via "str_replace()" and
+     *       searched again from the start ("preg_match()" + "substr_count()"), so that the whole tag was
+     *       scanned for every attribute (quadratic runtime for a tag with many different attributes).
+     * </p>
+     *
+     * @param string        $regex            <p>The regex for one attribute, without delimiters.</p>
+     * @param int|string    $group            <p>The capture group that is returned for every attribute.</p>
+     * @param string        $str
+     * @param string|null   $strMasked        <p>Returns the string, with "PLACEHOLDER_QUOTED_ATTRIBUTE" for every
+     *                                        found attribute.</p>
+     * @param string[]|null $quotedAttributes <p>Returns every found attribute (the whole match), in order.</p>
+     *
+     * @return string[]|null
+     *                       <p>The capture group by matched string, so that a repeated attribute is returned once,
+     *                       or null if PCRE failed.</p>
+     *
+     * @phpstan-param-out string $strMasked
+     * @phpstan-param-out list<string> $quotedAttributes
+     *
+     * @phpstan-return array<string, string>|null
+     */
+    private function _find_quoted_attributes($regex, $group, $str, &$strMasked = null, &$quotedAttributes = null)
+    {
+        // INFO: like the old loop, the search ends behind an attribute ("\G") if fewer than two '"' and fewer
+        //       than two "'" are left ("(*COMMIT)(*FAIL)": no match, also not from a later start): no quoted
+        //       value can follow, so the attribute regex is not tried on every char of the rest (e.g. on a
+        //       long text behind the last attribute, see "tests/fixtures/image.html")
+        static $REGEX_NO_QUOTED_VALUE_LEFT = '\G[^"\']*+(?:"[^"\']*+\'?+|\'[^"\']*+"?+)?+[^"\']*+\z(*COMMIT)(*FAIL)';
+
+        // INFO: only one string per attribute is kept, the match-arrays need ~50x the memory of the input
+        $matchesTmp = [];
+        $quotedAttributes = [];
+        $result = \preg_replace_callback(
+            '#' . $REGEX_NO_QUOTED_VALUE_LEFT . '|' . $regex . '#u',
+            static function ($matches) use (&$matchesTmp, &$quotedAttributes, $group) {
+                $matchesTmp[$matches[0]] = $matches[$group];
+                $quotedAttributes[] = $matches[0];
+
+                return self::PLACEHOLDER_QUOTED_ATTRIBUTE;
+            },
+            $str
+        );
+        if ($result === null) {
+            // PCRE failed (e.g. "pcre.backtrack_limit"): this must not be taken for "no more attributes"
+            $strMasked = $str;
+            $quotedAttributes = [];
+
+            return null;
+        }
+        $strMasked = $result;
+
+        return $matchesTmp;
     }
 
     /**
@@ -1046,7 +1163,8 @@ final class AntiXSS
             // remove strings that are never allowed
             $str = $this->_do_callback_outside_of_pre_and_code_tags($str, [$this, '_do_never_allowed']);
     
-            // remove all event handler attributes ("on" + any name), also unknown / future events
+            // remove all event handler attributes ("on" + any name), also unknown / future events, and the evil
+            // attributes (e.g. "style") of every possible start tag
             $str = $this->_remove_event_handler_attributes($str);
 
             // remove evil attributes such as style, onclick and xmlns
@@ -1226,6 +1344,41 @@ final class AntiXSS
     }
 
     /**
+     * Regex for a string from "_never_allowed_call_strings" (e.g. "javascript") in not entity-decoded text: every
+     * char can also be a numeric character reference (e.g. "&#97;", "&#x61;" or "&#097" for "a") and tabs and
+     * newlines (also encoded) can be between the chars, because the browser removes them from a URL.
+     *
+     * @param string $call
+     *
+     * @return string
+     */
+    private function _never_allowed_call_string_encoded_regex($call)
+    {
+        if (!isset($this->_cache_never_allowed_call_strings_encoded_regex[$call])) {
+            $chars = [];
+            foreach (\preg_split('//u', $call, -1, \PREG_SPLIT_NO_EMPTY) ?: [$call] as $char) {
+                $charRegex = \preg_quote($char, '#');
+
+                // INFO: a URL scheme is ASCII-only, so other chars are only matched as they are
+                if (\strlen($char) === 1) {
+                    $codePoints = \array_unique([\ord(\strtolower($char)), \ord(\strtoupper($char))]);
+                    $charRegex .= '|&\#0*+(?:' . \implode('|', $codePoints) . ')(?:;|(?![0-9]))'
+                                  . '|&\#x0*+(?:' . \implode('|', \array_map('dechex', $codePoints)) . ')(?:;|(?![0-9a-f]))';
+                }
+
+                $chars[] = '(?:' . $charRegex . ')';
+            }
+
+            $this->_cache_never_allowed_call_strings_encoded_regex[$call] = \implode(
+                '(?:[\t\n\r]|' . self::ENCODED_URL_WHITESPACE_REGEX . ')*+',
+                $chars
+            );
+        }
+
+        return $this->_cache_never_allowed_call_strings_encoded_regex[$call];
+    }
+
+    /**
      * Remove never allowed strings.
      *
      * @param string $str
@@ -1255,17 +1408,25 @@ final class AntiXSS
 
         // ---
 
+        // INFO: text between html-tags is not entity-decoded here, but the browser decodes it e.g. in an attribute
+        //       value, so every char of e.g. "javascript:" can be encoded ("j&#97;vascript:", "javascript&colon;")
+        //       and encoded tabs and newlines can be between these chars ("java&Tab;script:")
+        $hasCharacterReferences = \strpos($str, '&#') !== false
+                                  ||
+                                  \stripos($str, '&tab;') !== false
+                                  ||
+                                  \stripos($str, '&newline;') !== false;
         $replaceNeverAllowedCall = [];
         foreach ($this->_never_allowed_call_strings as $call) {
-            if (\stripos($str, $call) !== false) {
+            if ($hasCharacterReferences) {
+                $replaceNeverAllowedCall[] = $this->_never_allowed_call_string_encoded_regex($call);
+            } elseif (\stripos($str, $call) !== false) {
                 $replaceNeverAllowedCall[] = $call;
             }
         }
         if (\count($replaceNeverAllowedCall) > 0) {
-            // INFO: also with an encoded ":" (e.g. "javascript&colon;"), because text between html-tags is
-            //       not entity-decoded here, but the browser decodes it e.g. in an attribute value
             $tmp = \preg_replace(
-                '#([^\p{L}]|^)(?:' . \implode('|', $replaceNeverAllowedCall) . ')\s*(?::|&colon;|&\#0*+58;?|&\#x0*+3a;?)(?!\s[\p{L}\p{N}\s]*$)(?:.*?([/\\\;()\'">]|$))#ius',
+                '#([^\p{L}]|^)(?:' . \implode('|', $replaceNeverAllowedCall) . ')(?:\s|' . self::ENCODED_URL_WHITESPACE_REGEX . ')*+(?::|&colon;|&\#0*+58;?|&\#x0*+3a;?)(?!\s[\p{L}\p{N}\s]*$)(?:.*?([/\\\;()\'">]|$))#ius',
                 '$1' . $this->_replacement . '$2',
                 $str
             );
@@ -1968,6 +2129,15 @@ final class AntiXSS
 
         $this->_cache_can_short_circuit_evil_attributes = $canShortCircuit;
         $this->_cache_evil_attributes_quick_checks = \array_values(\array_unique($quickChecks));
+
+        // INFO: without PCRE, so that the names are also known if PCRE fails
+        $this->_cache_evil_attributes_names = [];
+        foreach ($this->_evil_attributes_regex as $attribute) {
+            $attribute = \strtolower($attribute);
+            if ($attribute !== '' && \strspn($attribute, 'abcdefghijklmnopqrstuvwxyz0123456789:_-') === \strlen($attribute)) {
+                $this->_cache_evil_attributes_names[$attribute] = true;
+            }
+        }
     }
 
     /**
@@ -2577,7 +2747,8 @@ final class AntiXSS
 
     /**
      * Remove every attribute whose name starts with "on" (e.g. "onclick", but also event handlers that are not
-     * on the "_never_allowed_on_events_afterwards" list, like "ongesturestart" or events that browsers add later).
+     * on the "_never_allowed_on_events_afterwards" list, like "ongesturestart" or events that browsers add later)
+     * and every evil attribute that is a plain name (e.g. "style", see "_evil_attributes_regex").
      *
      * <p>
      * <br />
@@ -2606,18 +2777,20 @@ final class AntiXSS
     private function _remove_event_handler_attributes($str)
     {
         // quick check: an attribute name starts after whitespace, "/" or a quote (after a quoted value), and an event
-        // handler attribute is "on" + ASCII letters + optional whitespace + "=" (without a value it does nothing)
+        // handler attribute is "on" + ASCII letters + optional whitespace + "=" (without a value it does nothing);
+        // the same applies to the evil attributes
         //
         // INFO: only "0" (no match) skips the scan; if PCRE fails ("false"), the scan runs ("fail closed"), it does
         //       not use PCRE itself
         if (
             \strpos($str, '<') === false
             ||
-            \preg_match('#[\t\n\f\r /"\']on[a-z]++[\t\n\f\r ]*+=#i', $str) === 0
+            \preg_match('#[\t\n\f\r /"\'](?:' . $this->_get_structural_attribute_names_regex() . ')[\t\n\f\r ]*+=#i', $str) === 0
         ) {
             return $str;
         }
 
+        $evilNames = $this->_cache_evil_attributes_names;
         $length = \strlen($str);
         $whitespace = " \t\n\f\r";
         $budget = 8 * $length + 4096;
@@ -2703,6 +2876,8 @@ final class AntiXSS
                 $equalsSign = $i;
                 ++$i;
                 $i += \strspn($str, $whitespace, $i);
+                $valueStart = $i;
+                $closingQuote = null;
                 if ($i >= $length) {
                     $valueEnd = $length;
                 } elseif ($str[$i] === '"' || $str[$i] === '\'') {
@@ -2731,6 +2906,14 @@ final class AntiXSS
                     !isset($this->_allowed_on_event_attributes[\strtolower((string) \substr($str, $nameStart, $nameLength))])
                 ) {
                     $ranges[] = [$nameStart, $valueEnd];
+                } elseif (isset($evilNames[\strtolower((string) \substr($str, $nameStart, $nameLength))])) {
+                    // INFO: an evil attribute (e.g. "style") is also found here, if a quoted value in front of it
+                    //       contains a ">", e.g. '<p title=">" style="...">' ("_remove_evil_attributes()" only looks
+                    //       at '<[^>]+'); without a closing quote, the value ends at whitespace or ">", like there
+                    $ranges[] = [
+                        $nameStart,
+                        $closingQuote === false ? $valueStart + \strcspn($str, $whitespace . '>', $valueStart) : $valueEnd,
+                    ];
                 }
             }
         }
@@ -2766,8 +2949,20 @@ final class AntiXSS
     }
 
     /**
+     * The attribute names for "_remove_event_handler_attributes()" as regex: "on" + ASCII letters and the evil
+     * attributes that are a plain name (e.g. "style").
+     *
+     * @return string
+     */
+    private function _get_structural_attribute_names_regex()
+    {
+        return \implode('|', \array_merge(['on[a-z]++'], \array_keys($this->_cache_evil_attributes_names)));
+    }
+
+    /**
      * Conservative variant of "_remove_event_handler_attributes()" for inputs that exceed its runtime budget:
-     * remove every "on" + ASCII letters + "=" + value after whitespace, "/" or a quote, also outside of tags.
+     * remove every "on" + ASCII letters (or evil attribute name) + "=" + value after whitespace, "/" or a quote,
+     * also outside of tags.
      *
      * <p>
      * <br />
@@ -2785,7 +2980,7 @@ final class AntiXSS
         $replacement = $this->_replacement;
 
         $tmp = \preg_replace_callback(
-            '#(?<=[\t\n\f\r /"\'])(on[a-z]++)[\t\n\f\r ]*+=[\t\n\f\r ]*+(?:"[^"]*+"?|\'[^\']*+\'?|[^\t\n\f\r >]*+)#i',
+            '#(?<=[\t\n\f\r /"\'])(' . $this->_get_structural_attribute_names_regex() . ')[\t\n\f\r ]*+=[\t\n\f\r ]*+(?:"[^"]*+"?|\'[^\']*+\'?|[^\t\n\f\r >]*+)#i',
             static function ($matches) use ($allowed, $replacement) {
                 return isset($allowed[\strtolower($matches[1])]) ? $matches[0] : $replacement;
             },
