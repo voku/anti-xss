@@ -765,7 +765,7 @@ final class AntiXSS
         ) {
             $strCopy = $str;
             $matchesTmp = [];
-            while (\preg_match("/[?|&]?[\p{L}\d_\-\[\]]+\s*=\s*([\"'])(?<attr>[^\1]*?)\\1/u", $strCopy, $matches)) {
+            while ($matched = \preg_match("/[?|&]?[\p{L}\d_\-\[\]]+\s*=\s*([\"'])(?<attr>[^\1]*?)\\1/u", $strCopy, $matches)) {
                 $matchesTmp[] = $matches;
                 $strCopy = \str_replace($matches[0], '', $strCopy);
 
@@ -774,7 +774,11 @@ final class AntiXSS
                 }
             }
 
-            if ($strCopy !== $str) {
+            if ($matched === false) {
+                // PCRE failed (e.g. a value of ~1 MB exhausted the "pcre.backtrack_limit"): fail closed, the attributes
+                // behind the failure were not collected, so the whole tag is decoded below
+                $this->_xss_found = true;
+            } elseif ($strCopy !== $str) {
                 $needProtection = false;
                 foreach ($matchesTmp as $matches) {
                     if ($matches['attr'] !== '') {

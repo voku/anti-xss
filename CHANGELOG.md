@@ -2,10 +2,11 @@
 
 ### 4.1.51 (2026-12-22)
 
-Backport of two security fixes from 4.2.0, for projects that can not use 4.2 yet (e.g. Laravel, which requires "voku/portable-ascii" ^2).
+Backport of three security fixes from 4.2.0, for projects that can not use 4.2 yet (e.g. Laravel, which requires "voku/portable-ascii" ^2).
 
 - security: the attribute filters also run on the original string, if nothing was found in the decoded copy: an encoded char in an attribute value (e.g. `&quot;`, `&#62;`, `%22` or a no-break space) can end the value or the tag in the decoded copy, but not in the browser, so that e.g. `<p a=&quot; ongesturechange=location=name b=&quot;>` was returned unchanged with "isXssFound() === false" (4.1.50 did not fix the event handler bypass completely)
 - security: event handler attributes are also removed from tags with a name that starts with ":", "_" or a non-ASCII char (e.g. `<é:p ongesturestart="...">`), which are tags for the XML parser of XHTML pages
+- security: a quoted value of ~1 MB (or a bare word of ~500 kB) in a tag exhausted the default "pcre.backtrack_limit" while the attributes were decoded, which was taken for "no more attributes", so that e.g. an encoded "javascript:" URL behind it was returned unchanged with "isXssFound() === false" (since 4.1.47); it fails closed now
 - tests: an invalid UTF-8 byte in the string does not skip the check of the original string
 
 INFO: the other fixes of 4.2.0 are not part of this release, please update to 4.2 if possible.
