@@ -1,6 +1,6 @@
 # Changelog
 
-### 4.1.51 (unreleased)
+### 4.1.51 (2026-12-22)
 
 Backport of two security fixes from 4.2.0, for projects that can not use 4.2 yet (e.g. Laravel, which requires "voku/portable-ascii" ^2).
 
