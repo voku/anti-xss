@@ -401,7 +401,15 @@ final class AttributeValueBreakoutTest extends \PHPUnit\Framework\TestCase
 
     /**
      * A name without a value is read once, and not again for every char of it.
+     *
+     * INFO: this needs a fresh process, see "testLongValues()"
+     *
+     * @runInSeparateProcess
+     *
+     * @preserveGlobalState disabled
      */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
     public function testLongNamesNeedLinearRuntimeWithoutPcreJit()
     {
         $originalJit = \ini_get('pcre.jit');
