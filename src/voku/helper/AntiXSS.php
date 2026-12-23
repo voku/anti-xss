@@ -1689,13 +1689,14 @@ final class AntiXSS
             // - text between tags: there is no "=" between the ">" (or the first letter of the string) and the text,
             //   but "values" (SVG) is a list, so a URL can be anywhere in its value
             // - the value of an attribute that is only shown as text
+            // INFO: the atomic groups only check the first call, otherwise every other call would read the same text again
             $keep = $scriptUrl . '(?=' . $title . ')' . $text . '(?=[<>=]|$)';
             if (\preg_match('#values\s*+=#i', $str) === 0) {
-                $keep .= '|(?:>|^[^\p{L}\p{N}&<>=]*+(?!' . $call . ')[\p{L}\p{N}])[^<>={}]*?(?<!\p{L})' . $call . $text . '(?=[<>=]|$)';
+                $keep .= '|(?:>|^[^\p{L}\p{N}&<>=]*+(?!' . $call . ')[\p{L}\p{N}])(?>[^<>={}]*?(?<!\p{L})' . $call . ')' . $text . '(?=[<>=]|$)';
             }
             foreach (['"', '\''] as $quote) {
                 $keep .= '|(?<=[\s"\'/])(?:alt|aria-label|label|placeholder|summary|title)\s*+=\s*+' . $quote
-                    . '(?=[^<>=' . $quote . ']*+' . $quote . ')[^<>={}' . $quote . ']*?(?<!\p{L})' . $call . \str_replace('[^', '[^' . $quote, $text) . $quote;
+                    . '(?=[^<>=' . $quote . ']*+' . $quote . ')(?>[^<>={}' . $quote . ']*?(?<!\p{L})' . $call . ')' . \str_replace('[^', '[^' . $quote, $text) . $quote;
             }
 
             // only words behind the ":" up to the end of the string are also text

@@ -900,6 +900,15 @@ final class XssTest extends \PHPUnit\Framework\TestCase
             (new AntiXSS())->xss_clean(\str_repeat($part, 5000) . ' javascript: foo');
             static::assertLessThan(5.0, \microtime(true) - $start, 'testing: ' . $part);
         }
+
+        // the text ends with something that is not kept
+        foreach (['<p>', 'x ', '<p title="x '] as $prefix) {
+            foreach (['(', '`'] as $suffix) {
+                $start = \microtime(true);
+                (new AntiXSS())->xss_clean($prefix . \str_repeat('JavaScript: ', 40000) . $suffix . ($prefix === 'x ' ? '' : '">'));
+                static::assertLessThan(5.0, \microtime(true) - $start, 'testing: ' . $prefix . $suffix);
+            }
+        }
     }
 
     /**
