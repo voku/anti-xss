@@ -847,10 +847,58 @@ final class XssTest extends \PHPUnit\Framework\TestCase
             "javascript: Foo\u{2028}bar",
             // the browser decodes it only once
             'javascript: Foo%25201%2520%0Abar',
+            // the result is the last variable
+            'javascript: Foo, bar',
+            'javascript: Foo + bar',
         ] as $url) {
             $antiXss = new AntiXSS();
             static::assertSame('', \trim($antiXss->xss_clean($url)), 'testing: ' . $url);
             static::assertTrue($antiXss->isXssFound(), 'testing: ' . $url);
+        }
+
+        // the browser ignores control chars and spaces in front of a URL
+        foreach (['&#1;', '&#x1f;&Tab;&#32;', "&#009 \n"] as $prefix) {
+            $antiXss = new AntiXSS();
+            static::assertFalse(\stripos($antiXss->xss_clean($prefix . 'javascript: foo'), 'script'), 'testing: ' . $prefix);
+            static::assertTrue($antiXss->isXssFound(), 'testing: ' . $prefix);
+        }
+    }
+
+    /**
+     * Only text that can not be the start of an attribute value is kept.
+     */
+    public function testUrlWithCodeIsRemovedFromAttributes()
+    {
+        $testArray = [
+            '<form-x action="javascript: foo">x</form-x>'           => '<form-x action="">x</form-x>',
+            '<p data-url="javascript: Foo bar">x</p>'               => '<p data-url="">x</p>',
+            '<p data-url= \'javascript: foo\'>x</p>'                => '<p data-url= \'\'>x</p>',
+            '<p title=">" data-url="javascript: foo">x</p>'         => '<p title=">" data-url="">x</p>',
+            '<p title="> JavaScript: x" data-url="javascript: foo">x</p>' => '<p title="> JavaScript: x" data-url="">x</p>',
+            '<p title="JavaScript: Basics" data-url="javascript: foo">x</p>' => '<p title="JavaScript: Basics" data-url="">x</p>',
+            '<p :title="javascript: foo">x</p>'                     => '<p :title="">x</p>',
+            // a list of URLs
+            '<p values=">x;javascript: foo">x</p>'                  => '<p values=">x;">x</p>',
+            // not only words
+            '<p>javascript:foo`1`</p>'                              => '<p>/p>',
+        ];
+
+        foreach ($testArray as $before => $after) {
+            $antiXss = new AntiXSS();
+            static::assertSame($after, $antiXss->xss_clean($before), 'testing: ' . $before);
+            static::assertTrue($antiXss->isXssFound(), 'testing: ' . $before);
+        }
+
+        // the value ends at the "'"
+        $antiXss = new AntiXSS();
+        static::assertSame("'s bar", $antiXss->xss_clean("javascript: foo's bar"));
+        static::assertTrue($antiXss->isXssFound());
+
+        // linear runtime
+        foreach (['>JavaScript: a', '> a ', 'JavaScript: ', "JavaScript: Foo'", 'a (', '<p title="JavaScript: a', ' title="', '; '] as $part) {
+            $start = \microtime(true);
+            (new AntiXSS())->xss_clean(\str_repeat($part, 5000) . ' javascript: foo');
+            static::assertLessThan(5.0, \microtime(true) - $start, 'testing: ' . $part);
         }
     }
 
@@ -897,6 +945,20 @@ final class XssTest extends \PHPUnit\Framework\TestCase
         $antiXss = (new AntiXSS())->addDoNotCloseHtmlTags(['xmp', 'template']);
         static::assertSame('<template><xmp>spam', $antiXss->xss_clean('<template><xmp>spam'));
         static::assertFalse($antiXss->isXssFound());
+
+        // the other tags behind them are still checked
+        $antiXss = (new AntiXSS())->addDoNotCloseHtmlTags(['template']);
+        static::assertSame('<template><xmp>a</xmp>', $antiXss->xss_clean('<template><xmp>a</xmp>'));
+        static::assertFalse($antiXss->isXssFound());
+        static::assertSame('<template><xmp>a</xmp>&lt;xmp>b', $antiXss->xss_clean('<template><xmp>a</xmp><xmp>b'));
+        static::assertTrue($antiXss->isXssFound());
+
+        // everything behind an open "<xmp>" is text
+        $antiXss = (new AntiXSS())->addDoNotCloseHtmlTags(['xmp']);
+        static::assertSame('<xmp><template>a</template>', $antiXss->xss_clean('<xmp><template>a</template>'));
+        static::assertFalse($antiXss->isXssFound());
+        static::assertSame('&lt;noembed><xmp>a', $antiXss->xss_clean('<noembed><xmp>a'));
+        static::assertTrue($antiXss->isXssFound());
 
         // all of them
         $antiXss = (new AntiXSS())->addDoNotCloseHtmlTags(['xmp', 'noembed', 'noframes', 'template']);

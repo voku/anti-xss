@@ -1656,35 +1656,54 @@ final class AntiXSS
         }
         if (\count($replaceNeverAllowedCall) > 0) {
             $colon = '(?:\s|' . self::ENCODED_URL_WHITESPACE_REGEX . ')*+(?::|&colon;|&\#0*+58;?|&\#x0*+3a;?)';
+            $call = '(?&call)'; // INFO: defined only once in the regex, because all encoded names are too long to repeat them
+            // INFO: the browser ignores all (also encoded) control chars and spaces in front of a URL
+            $scriptUrl = '^(?:\s|&tab;|&newline;|&\#0*+(?:[12]?[0-9]|3[0-2])(?:;|(?![0-9]))|&\#x0*+(?:1?[0-9a-f]|20)(?:;|(?![0-9a-f])))*+(?:'
+                . ($hasCharacterReferences ? $this->_never_allowed_call_string_encoded_regex('javascript') : 'javascript')
+                . ')' . $colon;
 
-            // only words behind the ":" is text, e.g. "JavaScript: The Good Parts"
-            $keepText = '(?!\s[\p{L}\p{N}\s]*$)';
-
-            // But a string that starts with "javascript:" is also a URL, and e.g. "javascript: name" is code. So here
-            // the words are only text, if they are no code:
-            // - two words in a row are a syntax error, if the first one is no operator (e.g. "new") and the second one
+            // A string that starts with "javascript:" is also a URL, and e.g. "javascript: name" is code. So here the
+            // words behind it are only text (e.g. "JavaScript: The Good Parts"), if they are no code:
+            // - two words in a row are a syntax error, if the first one is no keyword (e.g. "new") and the second one
             //   is not "in" / "instanceof"; the browser removes tabs and newlines from a URL, so they are no space,
             //   and "\p{L}{2}" because of e.g. "x%2520e1": "x%20e1" is a number for the browser
+            // - a word and a "'" are also a syntax error (e.g. "What's new"), but in "href='...'" only the word is left
             // - otherwise only one line without "new", and one word alone must not start with a lower case letter
             //   (e.g. "JavaScript: Basics", but not the variable "name")
+            // - or only words that do not start with a lower case letter, e.g. "Tips & Tricks"
             $space = '[^\S\t\r\n\x{2028}\x{2029}]';
-            $syntaxError = '(?:\s*+|[\p{L}\p{N}\s]*?' . $space . ')'
-                . '(?!(?-i:new|typeof|void|delete|throw|in|instanceof|var|let)' . $space . ')[\p{L}\p{N}]++' . $space . '++'
-                . '(?!(?-i:in|instanceof)' . $space . ')\p{L}{2}[\p{L}\p{N}]*+(?=' . $space . '|\s*$)';
-            $title = '\s*+(?!(?-i:\p{Ll})[\p{L}\p{N}]*+\s*$)'
-                . '(?:(?!(?-i:new)' . $space . ')[\p{L}\p{N}]++' . $space . '*+)*+\s*$';
-            if (
-                \preg_match(
-                    '#^\s*+(?:' . ($hasCharacterReferences ? $this->_never_allowed_call_string_encoded_regex('javascript') : 'javascript') . ')'
-                    . $colon . '(?!' . $syntaxError . '|' . $title . ')#iu',
-                    $str
-                ) !== 0
-            ) {
-                $keepText = '';
+            $title = '(?:'
+                . '(?:\s*+|[\p{L}\p{N}\s.,:!?&+-]*?' . $space . ')'
+                . '(?!(?-i:async|await|class|const|delete|do|else|function|in|instanceof|let|new|return|throw|typeof|using|var|void|yield)' . $space . ')'
+                . '[\p{L}\p{N}]++' . $space . '++(?!(?-i:in|instanceof)' . $space . ')\p{L}{2}[\p{L}\p{N}]*+(?=' . $space . '|[<.,:!?\']|\s*$)'
+                . '|\s*+(?!(?-i:\p{Ll}))[\p{L}\p{N}]++\''
+                . '|\s*+(?!(?-i:\p{Ll})[\p{L}\p{N}]*+\s*$)(?:(?!(?-i:new)' . $space . ')[\p{L}\p{N}]++' . $space . '*+)*+\s*$'
+                . '|\s(?:' . $space . '*+(?!(?-i:\p{Ll}))[\p{L}\p{N}]++' . $space . '*+[.,:!?&+-]?+)++\s*$'
+                . ')';
+
+            // the text behind the ":", but no function call, e.g. " The Good Parts (2nd edition)"
+            $char = '[^<>={}()`\\\\]';
+            $text = '(?=\s|</)(?:' . $char . '|(?<=\s)\(' . $char . '*+\))*+';
+
+            // Text is no URL, if it is not at the start of an attribute value:
+            // - text between tags: there is no "=" between the ">" (or the first letter of the string) and the text,
+            //   but "values" (SVG) is a list, so a URL can be anywhere in its value
+            // - the value of an attribute that is only shown as text
+            $keep = $scriptUrl . '(?=' . $title . ')' . $text . '(?=[<>=]|$)';
+            if (\preg_match('#values\s*+=#i', $str) === 0) {
+                $keep .= '|(?:>|^[^\p{L}\p{N}&<>=]*+(?!' . $call . ')[\p{L}\p{N}])[^<>={}]*?(?<!\p{L})' . $call . $text . '(?=[<>=]|$)';
+            }
+            foreach (['"', '\''] as $quote) {
+                $keep .= '|(?<=[\s"\'/])(?:alt|aria-label|label|placeholder|summary|title)\s*+=\s*+' . $quote
+                    . '(?=[^<>=' . $quote . ']*+' . $quote . ')[^<>={}' . $quote . ']*?(?<!\p{L})' . $call . \str_replace('[^', '[^' . $quote, $text) . $quote;
             }
 
+            // only words behind the ":" up to the end of the string are also text
+            $keepWords = \preg_match('#' . $scriptUrl . '(?!' . $title . ')#iu', $str) === 0 ? '(?!\s[\p{L}\p{N}\s]*$)' : '';
+
             $tmp = \preg_replace(
-                '#([^\p{L}]|^)(?:' . \implode('|', $replaceNeverAllowedCall) . ')' . $colon . $keepText . '(?:.*?([/\\\;()\'">]|$))#ius',
+                '#(?:' . $keep . ')(*SKIP)(*FAIL)|([^\p{L}]|^)' . $call . $keepWords . '(?:.*?([/\\\;()\'">]|$))'
+                . '(?(DEFINE)(?<call>(?:' . \implode('|', $replaceNeverAllowedCall) . ')' . $colon . '))#ius',
                 '$1' . $this->_replacement . '$2',
                 $str
             );
@@ -4511,6 +4530,8 @@ final class AntiXSS
                 . '|<(?<textOnlyTag>' . $textOnlyTags . ')' . $attributes . '.*?</\k<textOnlyTag>(?=[ \t\r\n\f/>])' . $attributes
                 . '|<(?!template[ \t\r\n\f/>]|' . $textOnlyTags . ')[a-z][^ \t\r\n\f/>]*+' . $attributes // start tag
                 . '|</(?!template[ \t\r\n\f/>])[a-z][^ \t\r\n\f/>]*+' . $attributes // end tag
+                // everything behind an open tag is text, if this tag is allowed ("_do_not_close_html_tags")
+                . '|<(?!(?:' . \implode('|', $tagNames) . ')[ \t\r\n\f/>])(?:xmp|noembed|noframes)(?=[ \t\r\n\f/>])' . $attributes . '.*+'
                 . ')*+(?<template><(?<end>/?+)template(?=[ \t\r\n\f/>])' . $attributes . ')?+~is';
 
             $closedUntil = 0;
@@ -4523,7 +4544,7 @@ final class AntiXSS
 
                 if ($matches['end'][0] === '/') {
                     \array_pop($openTemplates);
-                } else {
+                } elseif (\in_array('template', $tagNames, true)) {
                     $openTemplates[] = $matches['template'][1];
                 }
             }
