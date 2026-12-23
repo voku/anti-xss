@@ -6386,7 +6386,7 @@
     },
     {
         "input": "style=\njavascript:<img><header></script>javascript:%0c\t%3C<style>",
-        "output": "style=\n><header>>",
+        "output": "style=\n><header>javascript: \t%3C&lt;style&gt;",
         "found": true
     },
     {

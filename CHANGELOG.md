@@ -1,5 +1,11 @@
 # Changelog
 
+### Unreleased
+
+- fix: a text like "JavaScript: basics" is kept between html tags (e.g. `<li>JavaScript: basics</li>`), in attributes that are only shown as text (e.g. "title" and "alt") and with punctuation: before, the text and a part of the next tag were removed
+- fix: a string that starts with an encoded control char and "javascript:" is also checked for code
+- fix: "addDoNotCloseHtmlTags()" for "xmp", "noembed", "noframes" or "template": closed tags behind such an open tag are no longer encoded
+
 ### 4.2.2 (2026-12-22)
 
 - fix: "setStripe4byteChars(true)" removes the 4-byte chars (e.g. emojis) from every returned string: before, they were kept if no XSS was found, because the original string was returned (this option is disabled by default)
