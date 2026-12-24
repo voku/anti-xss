@@ -203,3 +203,4 @@ jobs:
             run_fixture tests/browser/ghsa-28pp-7fjp-8v32.php ghsa detected
           fi
           run_fixture tests/browser/ghsa-v42h-26cv-jpgq.php ghsa
+          run_fixture tests/browser/sanitizer-suites.php suites
