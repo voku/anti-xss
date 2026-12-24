@@ -589,6 +589,13 @@ final class AntiXSS
     private $_nested_clean_depth = 0;
 
     /**
+     * The values that "_quote_values_with_encoded_whitespace()" has quoted (value => true).
+     *
+     * @var array<string, bool>
+     */
+    private $_added_quoted_values = [];
+
+    /**
      * @var string
      */
     private $_cache_evil_attributes_regex_string = '';
@@ -799,18 +806,31 @@ final class AntiXSS
 
             $start = \substr($matches[0], 0, -\strlen($matches[1]));
 
-            // INFO: a quote in the value could be decoded again and end the new quotes: "_decode_entity()" only keeps a
-            //       quoted value, if its attribute name ends with one of these chars and there is no "<" in the value
-            //       (else the tag is split there). In the other cases the value is not quoted.
+            // INFO: does the value look like it contains a blocked attribute, e.g. "a&#32;formaction=x" ?
+            $blocked = \preg_match('/(?:' . \implode('|', \array_merge($this->_evil_attributes_regex, $this->_never_allowed_on_events_afterwards)) . ')\s*=/i', $matches[1] . ' ' . $value) !== 0;
+
+            // INFO: "_decode_entity()" only keeps a quoted value as it is, if its attribute name ends with one of these
+            //       chars. Otherwise it is decoded again, so a quote in it would end the new quotes, and the removal of
+            //       a blocked attribute would take the closing quote with it: then the value is not quoted.
             if (
-                \strpos($matches[1] . $value, '"') !== false
+                \preg_match('/[\p{L}\d_\-\[\]][\t\n\f\r ]*+=[\t\n\f\r ]*+$/u', $start) !== 1
                 &&
-                (\strpos($matches[1], '<') !== false || \preg_match('/[\p{L}\d_\-\[\]][\t\n\f\r ]*+=[\t\n\f\r ]*+$/u', $start) !== 1)
+                ($blocked || \strpos($matches[1] . $value, '"') !== false)
             ) {
                 return $matches[0];
             }
 
-            return $start . '"' . \str_replace('"', '&quot;', $matches[1]) . '"';
+            // INFO: report it, so that the quoted copy is returned: else the blocked attribute would be removed from
+            //       the unquoted value of the original, which can leave e.g. "title=" in front of the next attribute
+            if ($blocked) {
+                $this->_xss_found = true;
+            }
+
+            // INFO: the browser reads the same value, but the next steps do not see a new attribute or tag in it
+            $quoted = \str_replace(['"', '=', '<'], ['&quot;', '&#61;', '&lt;'], $matches[1]);
+            $this->_added_quoted_values[$quoted] = true;
+
+            return $start . '"' . $quoted . '"';
         };
         $quoteTag = static function ($tag) use ($attribute, $quoteValue, &$failed) {
             // INFO: the tag name is skipped
@@ -907,6 +927,12 @@ final class AntiXSS
                             $urlPartClean = \str_replace(['&lt;', '&gt;'], [self::VOKU_ANTI_XSS_LT, self::VOKU_ANTI_XSS_GT], $urlPartClean);
                             $urlPartClean = $this->_rawurldecode($urlPartClean);
                             $urlPartClean = \str_replace([self::VOKU_ANTI_XSS_LT, self::VOKU_ANTI_XSS_GT], ['&lt;', '&gt;'], $urlPartClean);
+
+                            // INFO: the value was decoded again, so escape these chars again, if we added the quotes
+                            if (isset($this->_added_quoted_values[$attr])) {
+                                $urlPartClean = \str_replace(['"', '=', '<', '>'], ['&quot;', '&#61;', '&lt;', '&gt;'], $urlPartClean);
+                                $this->_added_quoted_values[$urlPartClean] = true;
+                            }
 
                             $str = \str_ireplace($attr, $urlPartClean, $str);
                         }
@@ -4176,6 +4202,7 @@ final class AntiXSS
     {
         // reset
         $this->_xss_found = null;
+        $this->_added_quoted_values = [];
 
         // check for an array of strings
         if (\is_array($str)) {

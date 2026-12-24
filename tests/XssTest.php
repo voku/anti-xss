@@ -3366,13 +3366,19 @@ nodeValue+outerHTML>/*click me', $str);
             // several values, and a quote in the value stays a part of it
             '<p a=x&#32;y&#32;z b=&#9;w onclick=1>t</p>'     => '<p a="x&#32;y&#32;z" b="&#9;w" >t</p>',
             '<p title=a&#32;&quot;&#32;zz onclick=1>t</p>'  => '<p title="a&#32;&quot;&#32;zz" >t</p>',
-            '<div src=a&#39;x=1&#32;zz onclick=1>t</div>'   => '<div src="a&#39;x=1&#32;zz" >t</div>',
+            '<div src=a&#39;x=1&#32;zz onclick=1>t</div>'   => '<div src="a&#39;x&#61;1&#32;zz" >t</div>',
             // a "<" or a quote in the value does not start a new tag or a quoted value
             '<p alt=a"x="y><b title=a&#32;zz onclick=1>'     => '<p alt=a"x="y><b title="a&#32;zz" >',
         ] as $input => $expected) {
             $antiXss = new AntiXSS();
             static::assertSame($expected, $antiXss->xss_clean($input), $input);
         }
+
+        // a "<" in the value can not start a tag, after the decoding
+        static::assertSame(
+            '<p title="&lt;x zz" >t</p>',
+            (new AntiXSS())->xss_clean('<p title=<x&#32;zz onclick=1>t</p>')
+        );
 
         // no quotes are added inside a quoted value (they would end it), also if it looks like a tag
         static::assertSame(
@@ -3381,7 +3387,7 @@ nodeValue+outerHTML>/*click me', $str);
         );
 
         // a quote in the value could end the added quotes later, so in these cases no quotes are added
-        foreach (['(x)=x%20a"zz', '+=x&#32;a&quot;zz', 'title=x%20<a%22zz'] as $attribute) {
+        foreach (['(x)=x%20a"zz', '+=x&#32;a&quot;zz', '(x)=x&#32;formaction=y'] as $attribute) {
             $output = (new AntiXSS())->xss_clean('<p ' . $attribute . ' onclick=1>t</p>');
             static::assertFalse(\strpos($output, '="x'), $output);
         }
@@ -3398,9 +3404,28 @@ nodeValue+outerHTML>/*click me', $str);
 
         // "srcdoc" can not be added to an allowed "iframe" anymore
         static::assertSame(
-            '<iframe width="300" title="a&#32;srcdoc=x" >',
+            '<iframe width="300" title="a&#32;srcdoc&#61;x" >',
             (new AntiXSS())->removeEvilHtmlTags(['iframe'])->xss_clean('<iframe width="300" title=a&#32;srcdoc=x onclick=1>')
         );
+    }
+
+    public function testBlockedAttributeInAValueWithAnEncodedSpaceDoesNotOpenIt()
+    {
+        // the removal of the blocked attribute must not take the closing quote with it (the title would become markup)
+        $title = ' title="><b>bold">u</div>';
+        foreach (['formaction', 'style', 'form', 'FSCommand', 'xlink:href', 'seekSegmentTime'] as $name) {
+            foreach (['a&#32;', 'a%20', 'a&nbsp;', ''] as $start) {
+                $value = $start . $name . '&#61;x&#32;b';
+                $input = '<div data-x=' . \str_replace('&#61;', '=', $value) . $title;
+                $antiXss = new AntiXSS();
+                static::assertSame('<div data-x="' . $value . '"' . $title, $antiXss->xss_clean($input), $input);
+                static::assertTrue($antiXss->isXssFound(), $input);
+            }
+        }
+
+        // ... also if the url check finds something else in the value and writes it back decoded
+        $output = (new AntiXSS())->xss_clean('<div data-x=a&#32;style=x:expression(1)' . $title);
+        static::assertSame('<div data-x="a style&#61;x:1)"' . $title, $output);
     }
 
     public function testEncodedSpaceWithPcreFailureIsNeutralized()
