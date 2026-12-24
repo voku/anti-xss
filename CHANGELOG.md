@@ -1,5 +1,10 @@
 # Changelog
 
+### 4.1.52 (unreleased)
+
+- security: an unquoted attribute value with an encoded space, tab or newline (e.g. `title=a&#32;srcdoc=...`) is now quoted (`title="a&#32;srcdoc=..."`) before the decoding, so that the rest of the value can not become a new attribute; 4.1.51 did this also in tags with a quoted attribute, older versions in other tags
+- INFO: not every way to get a new attribute is fixed, e.g. url-encoded ("%20") or UTF-7 encoded spaces in a tag are still decoded, please update to 4.2 if possible
+
 ### 4.1.51 (2026-12-22)
 
 Backport of security fixes from 4.2.0, for projects that can not use 4.2 yet (e.g. Laravel, which requires "voku/portable-ascii" ^2).

@@ -770,6 +770,46 @@ final class AntiXSS
     }
 
     /**
+     * Quote unquoted values of html-tags that contain an encoded whitespace character. The browser does not end the
+     * value there, but after the decoding it would, so that e.g. "title=a&#32;srcdoc=x" gets a new attribute.
+     *
+     * @param string $str
+     *
+     * @return string|null <p>null, if PCRE failed.</p>
+     */
+    private function _quote_values_with_encoded_whitespace($str)
+    {
+        // one attribute like the HTML tokenizer reads it: the name, and maybe a quoted or (captured) unquoted value
+        $attribute = '[^\t\n\f\r />][^\t\n\f\r />=]*+(?:[\t\n\f\r ]*+=[\t\n\f\r ]*+(?:"[^"]*+"?|\'[^\']*+\'?|([^\t\n\f\r >"\'][^\t\n\f\r >]*+))?+)?+';
+        $failed = false;
+        $quoteValue = static function ($matches) use (&$failed) {
+            if (!isset($matches[1])) {
+                return $matches[0];
+            }
+
+            // INFO: also the no-break space, which is converted into a space later
+            $found = \preg_match('/&(?:#0*+(?:9|10|12|13|32|160)(?![0-9])|#x0*+(?:9|a|c|d|20|a0)(?![0-9a-f])|Tab;|NewLine;|nbsp)/i', $matches[1]);
+            $failed = $failed || $found === false;
+
+            return $found === 1
+                ? \substr($matches[0], 0, -\strlen($matches[1])) . '"' . \str_replace('"', '&quot;', $matches[1]) . '"'
+                : $matches[0];
+        };
+        $quoteTag = static function ($tag) use ($attribute, $quoteValue, &$failed) {
+            // INFO: the tag name is skipped
+            $result = \preg_replace_callback('#^</?+[^\t\n\f\r />]++(*SKIP)(*FAIL)|' . $attribute . '#', $quoteValue, $tag[0]);
+            $failed = $failed || $result === null;
+
+            return $result ?? $tag[0];
+        };
+
+        // INFO: every tag as a whole, so that a "<" in a quoted value does not start a new one
+        $result = \preg_replace_callback('#</?+[a-z][^\t\n\f\r />]*+(?:[\t\n\f\r /]++|' . $attribute . ')*+#i', $quoteTag, $str);
+
+        return $failed ? null : $result;
+    }
+
+    /**
      * HTML-Entity decode callback.
      *
      * @param string[] $match
@@ -947,6 +987,28 @@ final class AntiXSS
      * @return string
      */
     private function _decode_string($str)
+    {
+        // INFO: a nested clean gets the content of an already quoted value, which new quotes would end
+        if ($this->_nested_clean_depth === 0 && \strpos($str, '=') !== false) {
+            $strQuoted = $this->_quote_values_with_encoded_whitespace($str);
+            if ($strQuoted === null) {
+                return $this->_failClosedNeutralize($str);
+            }
+
+            $str = $strQuoted;
+        }
+
+        return $this->_decode_html_tags($str);
+    }
+
+    /**
+     * Decode the html-tags of the string, or the whole string if there is no html-tag.
+     *
+     * @param string $str
+     *
+     * @return string
+     */
+    private function _decode_html_tags($str)
     {
         if (\strpos($str, '<') !== false) {
             $result = '';
