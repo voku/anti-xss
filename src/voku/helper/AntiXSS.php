@@ -770,8 +770,9 @@ final class AntiXSS
     }
 
     /**
-     * Quote unquoted values of html-tags that contain an encoded whitespace character. The browser does not end the
-     * value there, but after the decoding it would, so that e.g. "title=a&#32;srcdoc=x" gets a new attribute.
+     * Quote unquoted values of html-tags that contain (encoded) whitespace. The browser does not end a value there,
+     * but after the decoding it would end, so that e.g. "title=a%20srcdoc=x" or
+     * "title=a&#32;srcdoc=x" gets a new attribute.
      *
      * @param string $str
      *
@@ -782,18 +783,34 @@ final class AntiXSS
         // one attribute like the HTML tokenizer reads it: the name, and maybe a quoted or (captured) unquoted value
         $attribute = '[^\t\n\f\r />][^\t\n\f\r />=]*+(?:[\t\n\f\r ]*+=[\t\n\f\r ]*+(?:"[^"]*+"?|\'[^\']*+\'?|([^\t\n\f\r >"\'][^\t\n\f\r >]*+))?+)?+';
         $failed = false;
-        $quoteValue = static function ($matches) use (&$failed) {
-            if (!isset($matches[1])) {
+        $quoteValue = function ($matches) {
+            // INFO: nothing to decode, and only printable ASCII chars
+            if (!isset($matches[1]) || \preg_match('/[^!-~]|[&%\\\\]/', $matches[1]) === 0) {
                 return $matches[0];
             }
 
-            // INFO: also the no-break space, which is converted into a space later
-            $found = \preg_match('/&(?:#0*+(?:9|10|12|13|32|160)(?![0-9])|#x0*+(?:9|a|c|d|20|a0)(?![0-9a-f])|Tab;|NewLine;|nbsp)/i', $matches[1]);
-            $failed = $failed || $found === false;
+            // INFO: decode it like the next steps do, so that every spelling is found, e.g. "%20", "&#32;",
+            //       "&amp;#32;" or "&ensp;". The pattern matches control chars, the space and the UTF-8 bytes of the
+            //       Unicode spaces (e.g. a no-break space becomes a normal space later).
+            $value = $this->_entity_decode($this->_rawurldecode($matches[1]));
+            if (\preg_match('/[\x00-\x20]|\xC2[\x85\xA0]|\xE1(?:\x9A\x80|\xA0\x8E)|\xE2(?:\x80[\x80-\x8F\xA8-\xAF]|\x81[\x9F\xA0])|\xE3\x80\x80|\xEF\xBB\xBF/', $matches[1] . $value) === 0) {
+                return $matches[0];
+            }
 
-            return $found === 1
-                ? \substr($matches[0], 0, -\strlen($matches[1])) . '"' . \str_replace('"', '&quot;', $matches[1]) . '"'
-                : $matches[0];
+            $start = \substr($matches[0], 0, -\strlen($matches[1]));
+
+            // INFO: a quote in the value could be decoded again and end the new quotes: "_decode_entity()" only keeps a
+            //       quoted value, if its attribute name ends with one of these chars and there is no "<" in the value
+            //       (else the tag is split there). In the other cases the value is not quoted.
+            if (
+                \strpos($matches[1] . $value, '"') !== false
+                &&
+                (\strpos($matches[1], '<') !== false || \preg_match('/[\p{L}\d_\-\[\]][\t\n\f\r ]*+=[\t\n\f\r ]*+$/u', $start) !== 1)
+            ) {
+                return $matches[0];
+            }
+
+            return $start . '"' . \str_replace('"', '&quot;', $matches[1]) . '"';
         };
         $quoteTag = static function ($tag) use ($attribute, $quoteValue, &$failed) {
             // INFO: the tag name is skipped

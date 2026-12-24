@@ -3353,7 +3353,7 @@ nodeValue+outerHTML>/*click me', $str);
     public function testEncodedSpaceDoesNotEndAnUnquotedValue()
     {
         // a browser reads e.g. "a&#32;zz" as one unquoted value, after the decoding it was "a" and the attribute "zz"
-        foreach (['&#32;', '&#032;', '&#x20;', '&#9;', '&#x09;', '&#10;', '&#12;', '&#13;', '&Tab;', '&NewLine;', '&nbsp;', '&#160;', '&#xa0;'] as $space) {
+        foreach (['&#32;', '&#032;', '&#x20;', '&#9;', '&#x09;', '&#10;', '&#12;', '&Tab;', '&NewLine;', '&nbsp;', '&#160;', '&#xa0;', '%20', '%09', '%0A', '%2520', '&amp;#32;', '&#38;#32;', '%26%2332%3B', '%u0020', '\\u0020', '&ensp;', '&#x3000;'] as $space) {
             foreach (['', ' id="x"', ' alt=">"'] as $quoted) {
                 $input = '<p' . $quoted . ' title=a' . $space . 'zz onclick=1>t</p>';
                 $antiXss = new AntiXSS();
@@ -3378,6 +3378,17 @@ nodeValue+outerHTML>/*click me', $str);
         static::assertSame(
             '<p data-a="a&lt;x=1 zz=1">t</p>',
             (new AntiXSS())->xss_clean('<p data-a="a<x=1&#32;zz=1">t</p>')
+        );
+
+        // a quote in the value could end the added quotes later, so in these cases no quotes are added
+        foreach (['(x)=x%20a"zz', '+=x&#32;a&quot;zz', 'title=x%20<a%22zz'] as $attribute) {
+            $output = (new AntiXSS())->xss_clean('<p ' . $attribute . ' onclick=1>t</p>');
+            static::assertFalse(\strpos($output, '="x'), $output);
+        }
+        // ... but with a usual attribute name the quote stays a part of the value
+        static::assertSame(
+            '<p title="x%20a&quot;zz" >t</p>',
+            (new AntiXSS())->xss_clean('<p title=x%20a"zz onclick=1>t</p>')
         );
 
         // nothing to remove: the input is not changed

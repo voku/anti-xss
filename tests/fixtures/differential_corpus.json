@@ -1556,7 +1556,7 @@
     },
     {
         "input": "<a src=shadowrootmode%0donerror=href=&lt;&#x3a;%3C%0d\t`=",
-        "output": "&lt;a ",
+        "output": "&lt;a src=\"shadowrootmode\r\r\"",
         "found": true
     },
     {
@@ -2721,7 +2721,7 @@
     },
     {
         "input": "=&quot;<text/html&quot;&#x3a;/url(onerror=%0cPHNjcmlwdD4=base64,%0ddocument.cookie",
-        "output": "=\"&lt;text/html\":/url(\r",
+        "output": "=\"&lt;text/html\":/url(",
         "found": true
     },
     {
@@ -5811,7 +5811,7 @@
     },
     {
         "input": "alert(1):<a \"src=%0d&#58",
-        "output": "alert&#40;1&#41;:&lt;a \"",
+        "output": "alert&#40;1&#41;:&lt;a \"src=\"\r:\"",
         "found": true
     },
     {
