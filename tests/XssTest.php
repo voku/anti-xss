@@ -4578,6 +4578,9 @@ nodeValue+outerHTML>/*click me', $str);
                 '<a class=btn href="/x" id="a" name="b">x</a>',
                 '<a href="/x" target="_blank" rel=noopener>x</a>',
                 '<a href="/a.pdf" download>x</a>',
+                '<a href="/x" >x</a>',
+                "<a  href='/x'  title=\"a\"\n>x</a>",
+                '<a href= form/help>x</a>',
                 "<a\n  href=/x\n  class='b'\n>x</a>",
                 '<A HREF = /x>x</A>',
                 '<img src=a.png alt=b>',
@@ -4632,14 +4635,18 @@ nodeValue+outerHTML>/*click me', $str);
         }
     }
 
-    public function testEvilAttributesWithoutValueAreRemovedFromLinks()
+    public function testAddedEvilAttributesWithoutValueAreRemoved()
     {
         foreach (
             [
-                '<a href="/a.pdf" download>x</a>'          => '<a href="/a.pdf">x</a>',
-                '<a href="/a.pdf" DOWNLOAD title=b>x</a>'  => '<a href="/a.pdf">x</a>',
+                '<a href="/a.pdf" download>x</a>'          => '<a href="/a.pdf" >x</a>',
+                '<a href=/a.pdf DOWNLOAD title=b>x</a>'    => '<a href=/a.pdf  title=b>x</a>',
                 "<a download\nhref='/a.pdf'>x</a>"         => "<a \nhref='/a.pdf'>x</a>",
-                '<img src="a.png" data-foo-1 />'           => '<img src="a.png" />',
+                '<img src="a.png" data-foo-1 />'           => '<img src="a.png"  />',
+                '<img src=a.png data-foo-1/>'              => '<img src=a.png />',
+                '<p download>x</p>'                        => '<p >x</p>',
+                '<p title="a > b" download data-bar-2>'    => '<p title="a > b"  >',
+                '<p download="1" download a=\'"\' download>' => '<p   a=\'"\' >',
             ] as $html => $expected
         ) {
             $antiXss = new AntiXSS();
@@ -4648,17 +4655,41 @@ nodeValue+outerHTML>/*click me', $str);
             static::assertTrue($antiXss->isXssFound(), $html);
         }
 
-        // ... but the same word in a value is only text
-        $html = '<a href=/a.pdf title="a download of the form" class=download>x</a>';
+        // ... also from many tags and in the fallback for too many attributes, but the text is kept
+        foreach (['<p download>', '<p download="x">', '<p download download=1>'] as $tag) {
+            $antiXss = new AntiXSS();
+            $antiXss->addEvilAttributes(['download']);
+            static::assertSame(
+                \str_repeat($tag === '<p download download=1>' ? '<p  >' : '<p >', 10002) . '<p >x</p><a href="/download/a.pdf">a download of b</a>',
+                $antiXss->xss_clean(\str_repeat($tag, 10002) . '<p download>x</p><a href="/download/a.pdf">a download of b</a>'),
+                $tag
+            );
+        }
+        // ... and in the fallback for too many starts of a tag in a value
         $antiXss = new AntiXSS();
         $antiXss->addEvilAttributes(['download']);
-        static::assertSame($html, $antiXss->xss_clean($html));
-        static::assertFalse($antiXss->isXssFound());
+        static::assertFalse(\stripos($antiXss->xss_clean('<p x=' . \str_repeat('<b/y=', 2000) . ' download>'), 'download'));
 
-        // ... and without evil attributes nothing is removed
-        $html = '<a  href="/a.pdf"  download style>x</a>';
+        // ... but the same word in a value, in another name or in a text is kept
+        foreach (
+            [
+                '<a href=/a.pdf title="a download of the form" class=download>x</a>',
+                '<a href= download/a.pdf title= download>x</a>',
+                '<p title="a download" class= download data-download>x</p>',
+                'The download is < 1 MB, the download-speed is > 1 MB',
+            ] as $html
+        ) {
+            $antiXss = new AntiXSS();
+            $antiXss->addEvilAttributes(['download']);
+            static::assertSame($html, $antiXss->xss_clean($html));
+            static::assertFalse($antiXss->isXssFound(), $html);
+        }
+
+        // ... and the default ones do nothing without a value, so they are kept
+        $html = '<a  href= form/a  download style >x</a><p style download>y</p>';
         $antiXss = new AntiXSS();
-        $antiXss->removeEvilAttributes(['style', 'shadowrootmode', 'shadowroot', 'srcdoc', 'xmlns:xdp', 'formaction', 'form', 'xlink:href', 'seekSegmentTime', 'FSCommand']);
+        static::assertSame($html, $antiXss->xss_clean($html));
+        $antiXss->addEvilAttributes(['download', 'style'])->removeEvilAttributes(['download', 'style']);
         static::assertSame($html, $antiXss->xss_clean($html));
         static::assertFalse($antiXss->isXssFound());
     }
@@ -4682,6 +4713,42 @@ nodeValue+outerHTML>/*click me', $str);
                 static::assertFalse(\strpos($antiXss->xss_clean($html), 'data:'), $html);
                 static::assertTrue($antiXss->isXssFound(), $html);
             }
+        }
+
+        // ... also with encoded chars like in the browser, and behind a text that looks like the end of the tag
+        foreach (
+            [
+                '%s="data&colon;text/html,x"',
+                '%s="data&#58text/html,x"',
+                '%s=\'&#100;at&#x61:text/html,x\'',
+                '%s="&#1;&NewLine; D&#065;&Tab;TA&#x3A;text/html,x"',
+                'title="> %s=\'/\'" %s="data:text/html,x"',
+                'title=\'1 > 0 %s="/\' %s="data:text/html,x"',
+            ] as $template
+        ) {
+            foreach (['a' => 'href', 'img' => 'src'] as $tag => $attribute) {
+                $attributes = \str_replace('%s', $attribute, $template);
+                $antiXss = new AntiXSS();
+                static::assertSame(
+                    '<' . $tag . ' ' . \preg_replace('/^(.*' . $attribute . '=).*$/s', '$1""', $attributes) . '>',
+                    $antiXss->xss_clean('<' . $tag . ' ' . $attributes . '>'),
+                    $attributes
+                );
+                static::assertTrue($antiXss->isXssFound(), $attributes);
+            }
+        }
+
+        // ... but an image is kept
+        foreach (
+            [
+                '<img src="data&#x3A;image&#x2F;png&#x3B;base64,iVBORw0KGgo&#x3D;" alt="x">',
+                '<img src="da&Tab;ta&colon;image/png;&#10;base64,iVBORw0KGgo&#x3D;" alt="x">',
+                // ... and this is no ":"
+                '<a href="data&#580;x">x</a>',
+                '<a href="data&#x3ab;x">x</a>',
+            ] as $html
+        ) {
+            static::assertSame($html, (new AntiXSS())->xss_clean($html));
         }
 
         // text that looks like a link is kept
@@ -4722,6 +4789,8 @@ nodeValue+outerHTML>/*click me', $str);
             '<img src="a.png" alt=\'the src="a.png" attribute\'>',
             '<a title="y" title="y">z</a>',
             '<a href="x" y=z title="y">z</a>',
+            '<a href="x" title="y" title="y">z</a>',
+            '<img src="a.png" alt="a" alt="a" alt="a">',
             // ... and the rest was glued together to a new attribute (here: "href")
             '<a a="b" hra="b"ef="//example.com/">z</a>',
         ];
@@ -4733,11 +4802,10 @@ nodeValue+outerHTML>/*click me', $str);
         }
 
         $testArray = [
-            // a repeated attribute is still returned only once
-            '<a href="x" title="y" title="y">z</a>'                                                  => '<a href="x" title="y">z</a>',
-            '<img src="a.png" alt="a" alt="a" alt="a">'                                              => '<img src="a.png" alt="a">',
-            // unquoted attributes are still removed, if one of them is not harmless
-            '<a href="x" y=; title="y">z</a>'                                                        => '<a href="x" title="y">z</a>',
+            // only the quoted attributes are kept, if one attribute is not harmless (a repeated one is returned once)
+            '<a href="x" y=; title="y" >z</a>'                                                       => '<a href="x" title="y">z</a>',
+            '<a href="x" title="y" title="y" y=;>z</a>'                                              => '<a href="x" title="y">z</a>',
+            '<img src="a.png" alt="a" alt="a" alt="a" y=;>'                                          => '<img src="a.png" alt="a">',
             '<a x a="b"="c">z</a>'                                                                   => '<a  a="b">z</a>',
             // XSS in a repeated attribute or next to another attribute is still removed
             '<a href="javascript:alert(1)" href="javascript:alert(1)">z</a>'                         => '<a href="" href="">z</a>',

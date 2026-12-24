@@ -59,12 +59,12 @@ return [
   46 => '<image name=body><img src=x>&lt;svg  autofocus&gt;, &lt;keygen  autofocus&gt;',
   47 => '<div  x=yscript: n>@superevr</div>',
   48 => '&lt;button remove=me   &gt;@giutro',
-  49 => '<a href="">CLICK ME (bypass by @shafigullin)</a>',
+  49 => '<a href="" >CLICK ME (bypass by @shafigullin)</a>',
   50 => '&lt;isindex x=""  label="variation of bypass by @giutro"&gt;',
   51 => '<div wow=removeme >text',
   52 => '&lt;input x=(1)&gt;&lt;svg id=1 &gt;&lt;/svg&gt;',
   53 => '&lt;isindex src=""  label="bypass by @giutro" /&gt;',
-  54 => '<a href="">CLICK ME (bypass by @shafigullin)</a>',
+  54 => '<a href="" >CLICK ME (bypass by @shafigullin)</a>',
   55 => '&lt;form action="(1)"&gt;&lt;button&gt;XXX&lt;/button&gt;&lt;/form&gt;',
   56 => '<div id="1">&lt;form id="foobar"&gt;&lt;/form&gt;&lt;button  &gt;X&lt;/button&gt;//["\'`-->]]>]</div>',
   57 => '<div id="2">&lt;meta charset="x-imap4-modified-utf7"&gt;&ADz&AGn&AG0&AEf&ACA&AHM&AHI&AGO&AD0&AGn&ACA&AG8Abg&AGUAcgByAG8AcgA9AGEAbABlAHIAdAAoADEAKQ&ACAAPABi//["\'`-->]]>]</div>',
@@ -279,7 +279,7 @@ PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjxzY3JpcHQ+YWxlcnQoMSk8L3Nj
   168 => '&lt;textarea type="text" cols="50" rows="10"&gt;&lt;/textarea&gt;//["\'`-->]]>]</div>',
   169 => '<div id="120">
 &lt;body&gt;
-<a href="#">Spam</a>//["\'`-->]]>]</div>',
+<a href="#" >Spam</a>//["\'`-->]]>]</div>',
   170 => '<div id="121">&lt;html xmlns="http://www.w3.org/1999/xhtml"
 xmlns:svg="http://www.w3.org/2000/svg"&gt;
 &lt;body &gt;

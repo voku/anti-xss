@@ -215,7 +215,8 @@ final class AttributeValueBreakoutTest extends \PHPUnit\Framework\TestCase
         foreach ([
             '<a href="tel:1" title="see document.title">x</a>'            => '<a href="tel:1" title="see document.title">x</a>',
             '<a href="foo" title="1" lang="1">x</a>'                      => '<a href="foo" title="1" lang="1">x</a>',
-            '<a href="foo" title="a" title="a">x</a>'                     => '<a href="foo" title="a">x</a>',
+            '<a href="foo" title="a" title="a">x</a>'                     => '<a href="foo" title="a" title="a">x</a>',
+            '<a href="foo" title="a" title="a" b=;>x</a>'                 => '<a href="foo" title="a">x</a>',
             // the link itself is still checked, and only the link is changed
             '<a href="foo document.x" title="a" class="b">x</a>'          => '<a href="" title="a" class="b">x</a>',
             '<a href=\'foo data:x\' title="a" class="b">x</a>'            => '<a href="" title="a" class="b">x</a>',
