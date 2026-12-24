@@ -196,7 +196,7 @@ final class BenignContentRegressionTest extends \PHPUnit\Framework\TestCase
                 '<img src="a.png" alt=\'a > b\' onerror=alert(1) />'                    => '<img src="a.png" alt=\'a > b\' />',
                 '<a href="#" title="<img src=x onerror=alert(1)>">x</a>'              => '<a href="#" title="&lt;img >">x</a>',
                 // a quote only starts a value behind the "=": here the tag ends at the first ">" for the browser, too
-                '<a title=x>y href="javascript:alert(1)">z</a>'                       => '<a >y href="(1)">z</a>',
+                '<a title=x>y href="javascript:alert(1)">z</a>'                       => '<a title=x>y href="(1)">z</a>',
                 '<a title=x"y>z" href="javascript:alert(1)">z</a>'                    => '<a >z" href="">z</a>',
                 // an attribute name can start with "<": the tag ends behind it
                 '<img <svg=""> src="x">'                                              => '<img svg=""> src="x">',

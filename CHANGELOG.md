@@ -1,5 +1,12 @@
 # Changelog
 
+### Unreleased
+
+- fix: harmless attributes without quotes or without a value are kept in "a", "img", "audio", "video" and "source" tags (e.g. `<img src=a.png width=96>` or `<a href="/a.pdf" download>`): before, only the quoted attributes were kept and the input was reported as XSS. All attributes of the tag have to be harmless, and "id" and "name" still need quotes
+- fix: the "href" / "src" of these tags is also checked in a new line, directly behind another attribute, with whitespace in front of the "=" and behind a similar name (e.g. "data-href")
+- fix: text in "data-href" / "data-src" is not taken for a link anymore, e.g. `<a data-href="window.foo" href="/x">` is kept
+- tests: add the html from the test suites of three other sanitizers (OWASP Java HTML Sanitizer, OWASP AntiSamy and HtmlSanitizer for .NET), also as a browser test
+
 ### 4.2.2 (2026-12-23)
 
 - fix: "setStripe4byteChars(true)" removes the 4-byte chars (e.g. emojis) from every returned string: before, they were kept if no XSS was found, because the original string was returned (this option is disabled by default)

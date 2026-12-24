@@ -23,18 +23,22 @@ if (\count($argv) > 1 && !$rawMode) {
  *   event handler and "javascript:"-frame that it would have executed, no matter what the code does
  */
 $cases = [];
-foreach ((array) \glob(\dirname(__DIR__) . '/fixtures/sanitizer_suites/*.json') as $file) {
-    foreach (\json_decode((string) \file_get_contents((string) $file), true) as $test => $strings) {
+foreach (['mganss-htmlsanitizer', 'owasp-antisamy', 'owasp-java-html-sanitizer'] as $suite) {
+    $tests = \json_decode((string) \file_get_contents(\dirname(__DIR__) . '/fixtures/sanitizer_suites/' . $suite . '.json'), true);
+    if (!$tests || \array_filter($tests) !== $tests) {
+        throw new \RuntimeException('The fixture of the suite "' . $suite . '" is missing or not complete.');
+    }
+    foreach ($tests as $test => $strings) {
         foreach ($strings as $i => list($input)) {
             $cases[] = [
-                \basename((string) $file, '.json') . ' ' . $test . ' #' . $i,
+                $suite . ' ' . $test . ' #' . $i,
                 $rawMode ? $input : (new AntiXSS())->xss_clean($input),
             ];
         }
     }
 }
 if (\count($cases) < 3000) {
-    throw new \RuntimeException('The fixtures of the sanitizer suites are missing.');
+    throw new \RuntimeException('Strings of the sanitizer suites are missing.');
 }
 
 $nonce = \bin2hex(\random_bytes(16));
@@ -126,11 +130,14 @@ echo <<<HTML
         const frame = document.createElement('iframe');
         frame.setAttribute('sandbox', 'allow-scripts');
         frame.srcdoc = head + pack.map(([, html]) => '<div>' + html + '</div>').join('\\n');
-        await new Promise((resolve) => {
-            frame.onload = resolve;
-            setTimeout(resolve, 3000);
+        const loaded = await new Promise((resolve) => {
+            frame.onload = () => resolve(true);
+            setTimeout(() => resolve(false), 10000);
             document.body.append(frame);
         });
+        if (!loaded) {
+            failures.push('not loaded: ' + pack.map(([name]) => name).join(' | '));
+        }
         await new Promise((resolve) => setTimeout(resolve, 30));
         frame.remove();
     }

@@ -1626,7 +1626,7 @@
     },
     {
         "input": "href= srcdoc=<img href=shadowrootmode",
-        "output": "href=  ",
+        "output": "href=  href=shadowrootmode",
         "found": true
     },
     {

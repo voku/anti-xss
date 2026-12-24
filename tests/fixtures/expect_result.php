@@ -56,7 +56,7 @@ return [
   43 => '<image name=body><image name=adoptNode>@mmrupp<image name=firstElementChild>&lt;svg &gt;',
   44 => '<a href="">@shafigullin<a>',
   45 => '<image name=activeElement>&lt;svg &gt;',
-  46 => '<image name=body><img >&lt;svg  autofocus&gt;, &lt;keygen  autofocus&gt;',
+  46 => '<image name=body><img src=x>&lt;svg  autofocus&gt;, &lt;keygen  autofocus&gt;',
   47 => '<div  x=yscript: n>@superevr</div>',
   48 => '&lt;button remove=me   &gt;@giutro',
   49 => '<a href="">CLICK ME (bypass by @shafigullin)</a>',
@@ -100,7 +100,7 @@ return [
   85 => '<div id="32"><table background="(32)"></table>//["\'`-->]]>]</div>',
   86 => '<div id="33"><a ><a  >XXX</a></a><a href="">XXX</a>//["\'`-->]]>]</div>',
   87 => '<div id="34">1&lt;vmlframe xmlns=urn:schemas-microsoft-com:vml  src=test.vml#xss&gt;&lt;/vmlframe&gt;//["\'`-->]]>]</div>',
-  88 => '<div id="35">1<a ><line xmlns=urn:schemas-microsoft-com:vml  href=(35) strokecolor=white strokeweight=1000px from=0 to=1000 /></a>//["\'`-->]]>]</div>',
+  88 => '<div id="35">1<a href=#><line xmlns=urn:schemas-microsoft-com:vml  href=(35) strokecolor=white strokeweight=1000px from=0 to=1000 /></a>//["\'`-->]]>]</div>',
   89 => '<div id="36"><a  folder="(36)">XXX</a>//["\'`-->]]>]</div>',
   90 => '<div id="37">&lt;!--<img src="">//["\'`--&gt;]]>]</div>',
   91 => '<div id="38"><comment><img src="">//["\'`-->]]>]</div><div id="39">&lt;!-- up to Opera 11.52, FF 3.6.28 --&gt;',
@@ -294,7 +294,7 @@ xmlns:svg="http://www.w3.org/2000/svg"&gt;
 &lt;/html&gt;//["\'`-->]]>]</div>',
   171 => '<div id="122">&lt;iframe sandbox="allow-same-origin allow-forms allow-scripts" src="http://example.org/"&gt;&lt;/iframe&gt;//["\'`-->]]>]</div>',
   172 => '<div id="123"><span class=foo>Some text</span>
-<a  href="http://www.example.org">www.example.org</a>
+<a class=bar href="http://www.example.org">www.example.org</a>
 
 //["\'`-->]]>]</div>',
   173 => '<div id="124"> // Safari 5.0, Chrome 9, 10

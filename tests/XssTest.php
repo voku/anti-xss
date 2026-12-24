@@ -1310,7 +1310,7 @@ xmlns:x="http://www.w3.org/1999/xhtml ">alert(1&#00000041;' => '&lt;?xml version
             '<IMG SRC="jav&#x09;ascript:alert(\'XSS\');">'                                                                                                                                                                              => '<IMG SRC="">',
             '<IMG SRC="jav&#x0A;ascript:alert(\'XSS\');">'                                                                                                                                                                              => '<IMG SRC="">',
             '<IMG SRC=" &#14;  javascript:alert(\'XSS\');">'                                                                                                                                                                            => '<IMG SRC="">',
-            '<IMG%0aSRC%0a=%0a"%0aj%0aa%0av%0aa%0as%0ac%0ar%0ai%0ap%0at%0a:%0aa%0al%0ae%0ar%0at%0a(%0a\'%0aX%0aS%0aS%0a\'%0a)%0a"%0a>'                                                                                                  => "<IMG\nSRC\n=\n\"\n(\n'\nX\nS\nS\n'\n)\n\"\n>",
+            '<IMG%0aSRC%0a=%0a"%0aj%0aa%0av%0aa%0as%0ac%0ar%0ai%0ap%0at%0a:%0aa%0al%0ae%0ar%0at%0a(%0a\'%0aX%0aS%0aS%0a\'%0a)%0a"%0a>'                                                                                                  => "<IMG\nsrc\n=\n\"\"\n>",
             '<IMG SRC=java%00script:alert(\"XSS\")>'                                                                                                                                                                                    => '<IMG >',
             '<SCR%00IPT>alert(\"XSS\")</SCR%00IPT>'                                                                                                                                                                                     => '',
             '<SCRIPT/XSS SRC="http://ha.ckers.org/xss.js"></SCRIPT>'                                                                                                                                                                    => '',
@@ -1414,7 +1414,7 @@ org/xss.swf" AllowScriptAccess="always"&gt;&lt;/EMBED&gt;',
             "<IMG SRC\n=\n\"\nj\na\nv\n&#x0A;a\ns\nc\nr\ni\np\nt\n:\na\nl\ne\nr\nt\n(\n'\nX\nS\nS\n'\n)\n;\">"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             => "<IMG SRC\n=\n\"\">",
             "<IMG SRC=java�script:alert('XSS')>"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           => '<IMG >',
             "<DIV STYLE=\"background-image:\\0075\\0072\\006C\\0028'\\006a\\0061\\0076\\0061\\0073\\0063\\0072\\0069\\0070\\0074\\003a\\0061\\006c\\0065\\0072\\0074\\0028\\0027\\0058\\0053\\0053\\0027\\0029'\\0029\">"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  => '<DIV >',
-            "<STYLE>.XSS{background-image:url(\"javascript:alert('XSS')\");}</STYLE><A CLASS=XSS></A>"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     => '&lt;STYLE&gt;.XSS{background-image:url("(\'XSS\')");}&lt;/STYLE&gt;<A ></A>',
+            "<STYLE>.XSS{background-image:url(\"javascript:alert('XSS')\");}</STYLE><A CLASS=XSS></A>"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     => '&lt;STYLE&gt;.XSS{background-image:url("(\'XSS\')");}&lt;/STYLE&gt;<A CLASS=XSS></A>',
             "<META HTTP-EQUIV=\"refresh\" CONTENT=\"0;url=javascript:alert('XSS');\">"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     => '&lt;META HTTP-EQUIV="refresh" CONTENT="0;url=(\'XSS\');"&gt;', // META
             "<IFRAME SRC=\"javascript:alert('XSS');\"></IFRAME>"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           => '&lt;IFRAME SRC=""&gt;&lt;/IFRAME&gt;', // IFRAME
             '<applet code=A21 width=256 height=256 archive="toir.jar"></applet>'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           => '&lt;applet code=A21 width=256 height=256 archive="toir.jar"&gt;&lt;/applet&gt;',
@@ -2196,15 +2196,19 @@ nodeValue+outerHTML>/*click me', $str);
             '<b ' . $longName . '=1>bold</b>'                  => '<b ' . $longName . '=1>bold</b>',
             '<b title=' . $longName . ' id="1">bold</b>'       => '<b title=' . $longName . ' id="1">bold</b>',
             // + "_filter_attributes()": attribute name + whitespace before the attribute name
-            '<a ' . $longName . '=1>bold</a>'                  => '<a >bold</a>',
-            '<a x' . $longWhitespace . 'y=1>bold</a>'          => '<a >bold</a>',
+            '<a ' . $longName . '=1>bold</a>'                  => '<a ' . $longName . '=1>bold</a>',
+            '<a x' . $longWhitespace . 'y=1>bold</a>'          => '<a x' . $longWhitespace . 'y=1>bold</a>',
             '<a ' . $longName . '="1">bold</a>'                => '<a ' . $longName . '="1">bold</a>',
-            '<a x' . $longWhitespace . 'y="1">bold</a>'        => '<a ' . $longWhitespace . 'y="1">bold</a>',
+            '<a x' . $longWhitespace . 'y="1">bold</a>'        => '<a x' . $longWhitespace . 'y="1">bold</a>',
+            // ... with a ";", so that only the quoted attributes are kept
+            '<a ' . $longName . '=;>bold</a>'                  => '<a >bold</a>',
+            '<a x' . $longWhitespace . 'y=;>bold</a>'          => '<a >bold</a>',
+            '<a x' . $longWhitespace . 'y="1" z=;>bold</a>'    => '<a ' . $longWhitespace . 'y="1">bold</a>',
             // the quoted attributes are still found from the first char of the name / of the whitespace before it
-            '<a  href="x"  title="y" data-x=1 >z</a>'          => '<a  href="x"  title="y">z</a>',
+            '<a  href="x"  title="y" data-x=; >z</a>'          => '<a  href="x"  title="y">z</a>',
             '<a ?x="1" xx=2 -y="2" z=\"3\">z</a>'              => '<a x="1" -y="2" z=\"3\">z</a>',
             '<b x="1"y="2" z=\'3\'>x</b>'                      => '<b x="1"y="2" z=\'3\'>x</b>',
-            '<img src="a.png"  alt="é ü" width=10 height="1">' => '<img src="a.png"  alt="é ü" height="1">',
+            '<img src="a.png"  alt="é ü" width=; height="1">'  => '<img src="a.png"  alt="é ü" height="1">',
         ];
 
         $originalJit = \ini_get('pcre.jit');
@@ -2452,7 +2456,7 @@ nodeValue+outerHTML>/*click me', $str);
         static::assertSame('<img src="http://moelleken.org/test.png" alt="bar" title="foo">', (new AntiXSS())->xss_clean($testString));
 
         $testString = '<img src=www.example.com/smiley.gif >';
-        static::assertSame('<img  >', (new AntiXSS())->xss_clean($testString));
+        static::assertSame('<img src=www.example.com/smiley.gif >', (new AntiXSS())->xss_clean($testString));
 
         $testString = '<img src="www.example.com/smiley.gif" >';
         static::assertSame('<img src="www.example.com/smiley.gif" >', (new AntiXSS())->xss_clean($testString));
@@ -4211,7 +4215,7 @@ nodeValue+outerHTML>/*click me', $str);
                 [\str_repeat('¼sc', 2 * 96) . '¼script @>' . \str_repeat('ript ript @>', 96), ''],
                 // the link callback completes a script-tag and its removal completes the next link ("¼" is a char of the
                 // tag name here, so that it is kept)
-                ['<a¼ jj script="1">' . \str_repeat('¼ jj script="1">', 150), '&lt;a'],
+                ['<a¼ j:j script="1">' . \str_repeat('¼ j:j script="1">', 150), '&lt;a'],
             ] as [$layers, $rest]
         ) {
             $antiXss = new AntiXSS();
@@ -4559,6 +4563,156 @@ nodeValue+outerHTML>/*click me', $str);
         }
     }
 
+    public function testHarmlessAttributesWithoutQuotesAreKept()
+    {
+        foreach (
+            [
+                '<a href=https://example.com/>x</a>',
+                '<a href=//example.com/a%20b.html>x</a>',
+                '<a href=/a?b=1&c=2#d>x</a>',
+                '<a href=/a?b=1&amp;c=2>x</a>',
+                '<a href=mailto:foo@example.com>x</a>',
+                '<a href=tel:+49-123>x</a>',
+                '<a href=#top class=btn>x</a>',
+                '<a href=/ü/é.html>x</a>',
+                '<a class=btn href="/x" id="a" name="b">x</a>',
+                '<a href="/x" target="_blank" rel=noopener>x</a>',
+                '<a href="/a.pdf" download>x</a>',
+                "<a\n  href=/x\n  class='b'\n>x</a>",
+                '<A HREF = /x>x</A>',
+                '<img src=a.png alt=b>',
+                '<img src="a.png" width=96 height=64>',
+                '<img src="a.png" width=96 height=64 />',
+                '<img src=a.png ismap alt="">',
+            ] as $html
+        ) {
+            $antiXss = new AntiXSS();
+            static::assertSame($html, $antiXss->xss_clean($html));
+            static::assertFalse($antiXss->isXssFound(), $html);
+        }
+
+        // ... also if these tags are allowed
+        $antiXss = new AntiXSS();
+        $antiXss->removeEvilHtmlTags(['video', 'audio', 'source']);
+        $html = '<video src=a.mp4 controls width=100><source src=b.mp4 type=video/mp4></video><audio src=a.mp3 loop></audio>';
+        static::assertSame($html, $antiXss->xss_clean($html));
+        static::assertFalse($antiXss->isXssFound());
+    }
+
+    public function testAttributesWithoutQuotesAreRemovedIfOneIsNotHarmless()
+    {
+        foreach (
+            [
+                // no event handler
+                '<a href=/x onclick=alert(1)>x</a>'               => '<a >x</a>',
+                '<a class=b onfoo=x>x</a>'                        => '<a >x</a>',
+                // no other scheme, also not encoded or in another attribute
+                '<a class=b href=javascript:alert(1)>x</a>'       => '<a >x</a>',
+                '<a class=b href=java&#115;cript&colon;alert(1)>' => '<a >',
+                '<a class=b href=data:text/html,x>x</a>'          => '<a >x</a>',
+                '<a class=b title=a:b>x</a>'                      => '<a >x</a>',
+                // the quoted values are checked like before
+                '<a class=b href="javascript:alert(1)">x</a>'     => '<a class=b href="">x</a>',
+                '<a class=b href="data:text/html,x">x</a>'        => '<a class=b href="">x</a>',
+                "<a class=b\nhref=\"data:text/html,x\">x</a>"     => "<a class=b\nhref=\"\">x</a>",
+                // the names of elements can replace the properties of the document
+                '<img src=a.png name=body>'                       => '<img >',
+                '<img src=a.png id=body>'                         => '<img >',
+                // no quotes, brackets, ";" ... in the value, and no other chars in the name
+                '<a class=b title=a"b>x</a>'                      => '<a >x</a>',
+                '<a class=b title=a`b>x</a>'                      => '<a >x</a>',
+                '<a class=b title=a(1)>x</a>'                     => '<a >x</a>',
+                '<a class=b title=a;b>x</a>'                      => '<a >x</a>',
+                '<a class=b href=/x a:b>x</a>'                    => '<a >x</a>',
+            ] as $html => $expected
+        ) {
+            $antiXss = new AntiXSS();
+            static::assertSame($expected, $antiXss->xss_clean($html), $html);
+            static::assertTrue($antiXss->isXssFound(), $html);
+        }
+    }
+
+    public function testEvilAttributesWithoutValueAreRemovedFromLinks()
+    {
+        foreach (
+            [
+                '<a href="/a.pdf" download>x</a>'          => '<a href="/a.pdf">x</a>',
+                '<a href="/a.pdf" DOWNLOAD title=b>x</a>'  => '<a href="/a.pdf">x</a>',
+                "<a download\nhref='/a.pdf'>x</a>"         => "<a \nhref='/a.pdf'>x</a>",
+                '<img src="a.png" data-foo-1 />'           => '<img src="a.png" />',
+            ] as $html => $expected
+        ) {
+            $antiXss = new AntiXSS();
+            $antiXss->addEvilAttributes(['download', '(?:data-(foo|bar)-\\d+)']);
+            static::assertSame($expected, $antiXss->xss_clean($html));
+            static::assertTrue($antiXss->isXssFound(), $html);
+        }
+
+        // ... but the same word in a value is only text
+        $html = '<a href=/a.pdf title="a download of the form" class=download>x</a>';
+        $antiXss = new AntiXSS();
+        $antiXss->addEvilAttributes(['download']);
+        static::assertSame($html, $antiXss->xss_clean($html));
+        static::assertFalse($antiXss->isXssFound());
+
+        // ... and without evil attributes nothing is removed
+        $html = '<a  href="/a.pdf"  download style>x</a>';
+        $antiXss = new AntiXSS();
+        $antiXss->removeEvilAttributes(['style', 'shadowrootmode', 'shadowroot', 'srcdoc', 'xmlns:xdp', 'formaction', 'form', 'xlink:href', 'seekSegmentTime', 'FSCommand']);
+        static::assertSame($html, $antiXss->xss_clean($html));
+        static::assertFalse($antiXss->isXssFound());
+    }
+
+    public function testLinkIsCheckedBehindEverySeparator()
+    {
+        foreach ([' ', "\t", "\n", "\r", "\f", "\r\n", '/', ' / ', ''] as $separator) {
+            foreach (['a' => 'href', 'img' => 'src'] as $tag => $attribute) {
+                $html = '<' . $tag . ' title="b"' . $separator . $attribute . '="data:text/html,x">';
+                $antiXss = new AntiXSS();
+                static::assertFalse(\strpos($antiXss->xss_clean($html), 'data:'), $html);
+                static::assertTrue($antiXss->isXssFound(), $html);
+            }
+        }
+
+        // ... also with whitespace in front of the "=" and if the end of another name looks like a link
+        foreach (['%s ="data:x"', "%s\n= 'data:x'", 'data-%s="/x" %s="data:x"', "data-%s=/x\n%s = \"data:x\"", 'x%s="" %s="data:x"'] as $attributes) {
+            foreach (['a' => 'href', 'img' => 'src'] as $tag => $attribute) {
+                $html = '<' . $tag . ' ' . \str_replace('%s', $attribute, $attributes) . '>';
+                $antiXss = new AntiXSS();
+                static::assertFalse(\strpos($antiXss->xss_clean($html), 'data:'), $html);
+                static::assertTrue($antiXss->isXssFound(), $html);
+            }
+        }
+
+        // text that looks like a link is kept
+        foreach (
+            [
+                '<a title="see /href=x and \'href=y\'" href="/x">y</a>',
+                '<a data-href="see window.foo and \'href=y\'">y</a>',
+                '<a data-href="see window.foo and href=y" href="/x">y</a>',
+                '<img data-src="see window.foo and src=y" src="/x">',
+            ] as $html
+        ) {
+            $antiXss = new AntiXSS();
+            static::assertSame($html, $antiXss->xss_clean($html));
+            static::assertFalse($antiXss->isXssFound(), $html);
+        }
+    }
+
+    public function testLongTagWithManyLinkAttributesIsNotQuadratic()
+    {
+        foreach (['a' => 'href', 'img' => 'src'] as $tag => $attribute) {
+            $html = '<' . $tag . \str_repeat(' ' . $attribute . '=x', 55000) . '>';
+
+            $start = \microtime(true);
+            $output = (new AntiXSS())->xss_clean($html);
+            static::assertLessThan(5.0, \microtime(true) - $start, $tag);
+
+            // old PCRE versions can not check such a long tag: then all attributes are removed
+            static::assertTrue($output === $html || $output === '<' . $tag . ' >', $tag);
+        }
+    }
+
     public function testAttributesAreFoundInOnePass()
     {
         // harmless: an attribute was also removed from the rest of the tag (and reported as XSS)
@@ -4567,6 +4721,7 @@ nodeValue+outerHTML>/*click me', $str);
             '<img src="a.png" alt="a.png" data-src="a.png">',
             '<img src="a.png" alt=\'the src="a.png" attribute\'>',
             '<a title="y" title="y">z</a>',
+            '<a href="x" y=z title="y">z</a>',
             // ... and the rest was glued together to a new attribute (here: "href")
             '<a a="b" hra="b"ef="//example.com/">z</a>',
         ];
@@ -4581,8 +4736,8 @@ nodeValue+outerHTML>/*click me', $str);
             // a repeated attribute is still returned only once
             '<a href="x" title="y" title="y">z</a>'                                                  => '<a href="x" title="y">z</a>',
             '<img src="a.png" alt="a" alt="a" alt="a">'                                              => '<img src="a.png" alt="a">',
-            // unquoted attributes are still removed
-            '<a href="x" y=z title="y">z</a>'                                                        => '<a href="x" title="y">z</a>',
+            // unquoted attributes are still removed, if one of them is not harmless
+            '<a href="x" y=; title="y">z</a>'                                                        => '<a href="x" title="y">z</a>',
             '<a x a="b"="c">z</a>'                                                                   => '<a  a="b">z</a>',
             // XSS in a repeated attribute or next to another attribute is still removed
             '<a href="javascript:alert(1)" href="javascript:alert(1)">z</a>'                         => '<a href="" href="">z</a>',
@@ -4678,14 +4833,14 @@ nodeValue+outerHTML>/*click me', $str);
         // a URL scheme (not only the ":") in an attribute value and removes tabs and newlines from the URL
         $antiXss = new AntiXSS();
         static::assertSame(
-            '<a  x="y"href="()">click</a><b>y</b>',
+            '<a  x="y"href="">click</a><b>y</b>',
             $antiXss->xss_clean('<a \' x="y"href="j&#97;vascript:print()">click</a><b>y</b>')
         );
         static::assertTrue($antiXss->isXssFound());
 
         $antiXss = new AntiXSS();
         static::assertSame(
-            '<a  x="y"href="()">click</a><b>y</b>',
+            '<a  x="y"href="">click</a><b>y</b>',
             $antiXss->xss_clean('<a \' x="y"href="java&Tab;script:print()">click</a><b>y</b>')
         );
         static::assertTrue($antiXss->isXssFound());

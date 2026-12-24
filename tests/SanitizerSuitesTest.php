@@ -35,6 +35,7 @@ final class SanitizerSuitesTest extends \PHPUnit\Framework\TestCase
         $tests = \json_decode((string) \file_get_contents($file), true);
         static::assertNotEmpty($tests);
         foreach ($tests as $test => $cases) {
+            static::assertNotEmpty($cases, $test);
             $linesTest = [];
             foreach ($cases as $i => list($input, $expected)) {
                 $message = $test . ' #' . $i . ': ' . $input;
@@ -98,9 +99,9 @@ final class SanitizerSuitesTest extends \PHPUnit\Framework\TestCase
                 }
             }
 
-            // The input is 4 times as long: 4 times the runtime is linear, 16 times is quadratic. No fixed limit, because
-            // the code is several times slower with a debugger or a coverage driver.
-            static::assertLessThan(\max(5.0, 10 * $durations[0]), $durations[1], $message);
+            // The input is 4 times as long: 4 times the runtime is linear, 16 times is quadratic. The limit is relative,
+            // because the code is several times slower with a coverage driver (1 second: very fast runs are not exact).
+            static::assertLessThan(\max(1.0, 10 * $durations[0]), $durations[1], $message);
         }
     }
 
