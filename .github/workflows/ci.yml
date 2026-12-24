@@ -150,7 +150,7 @@ jobs:
         run: composer check-platform-reqs --working-dir=tools/agent-loop
 
       - name: Inspect agent-loop paths
-        run: tools/agent-loop/vendor/bin/agent-loop init paths
+        run: tools/agent-loop/vendor/bin/agent-loop setup paths
 
       - name: Verify imported agent-loop task
         run: tools/agent-loop/vendor/bin/agent-loop verify --task-id=ANTIXSS-1
