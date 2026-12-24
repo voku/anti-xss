@@ -83,14 +83,24 @@ final class SanitizerSuitesTest extends \PHPUnit\Framework\TestCase
         ];
         foreach ($tests as list($before, $part, $after)) {
             $message = 'testing: ' . $before . $part . $after;
-            $input = $before . \str_repeat($part, (int) \ceil(100000 / \strlen($part))) . $after;
 
-            $start = \microtime(true);
-            $output = (new AntiXSS())->xss_clean($input);
-            static::assertLessThan(5.0, \microtime(true) - $start, $message);
+            $durations = [];
+            foreach ([25000, 100000] as $length) {
+                $input = $before . \str_repeat($part, (int) \ceil($length / \strlen($part))) . $after;
 
-            // no assertSame(): the diff of two long strings needs too much memory
-            static::assertTrue($output === (new AntiXSS())->xss_clean($output), $message);
+                $start = \microtime(true);
+                $output = (new AntiXSS())->xss_clean($input);
+                $durations[] = \microtime(true) - $start;
+
+                if ($length === 25000) {
+                    // no assertSame(): the diff of two long strings needs too much memory
+                    static::assertTrue($output === (new AntiXSS())->xss_clean($output), $message);
+                }
+            }
+
+            // The input is 4 times as long: 4 times the runtime is linear, 16 times is quadratic. No fixed limit, because
+            // the code is several times slower with a debugger or a coverage driver.
+            static::assertLessThan(\max(5.0, 10 * $durations[0]), $durations[1], $message);
         }
     }
 
