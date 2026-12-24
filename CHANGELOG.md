@@ -1,6 +1,6 @@
 # Changelog
 
-### Unreleased
+### 4.2.3 (2026-12-24)
 
 - fix: harmless attributes without quotes or without a value are kept in "a", "img", "audio", "video" and "source" tags (e.g. `<img src=a.png width=96>` or `<a href="/a.pdf" download>`): before, only the quoted attributes were kept and the input was reported as XSS. All attributes of the tag have to be harmless, and "id" and "name" still need quotes
 - fix: the "href" / "src" of these tags is also checked in a new line, directly behind another attribute, with whitespace in front of the "=" and behind a similar name (e.g. "data-href")
