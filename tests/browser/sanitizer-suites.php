@@ -57,13 +57,16 @@ echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Sanitize
             return false;
         }
     };
-    const check = (root) => {
+    // the methods of the prototypes: html like '<img name="getElementById">' replaces the methods of its document
+    const find = (parsed, selector) => [...Document.prototype.querySelectorAll.call(parsed, selector)];
+    const check = (elements) => {
         const found = [];
-        for (const element of root.querySelectorAll('*')) {
+        for (const element of elements) {
             if (TAGS.has(element.localName)) {
                 found.push('tag ' + element.localName);
             }
-            for (const {name, value} of element.attributes) {
+            for (const name of Element.prototype.getAttributeNames.call(element)) {
+                const value = Element.prototype.getAttribute.call(element, name);
                 if (/^on/.test(name) && name in element && value !== '') {
                     found.push('attribute ' + name);
                 }
@@ -72,7 +75,7 @@ echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Sanitize
                 }
             }
             if (element.localName === 'template' && element.content) {
-                found.push(...check(element.content));
+                found.push(...check(element.content.querySelectorAll('*')));
             }
         }
         return found;
@@ -85,14 +88,14 @@ echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Sanitize
             '<!doctype html><body><div>' + html + '</div><p id="rest-of-the-page">x</p>',
             'text/html'
         );
-        const found = check(parsed);
-        if (!parsed.getElementById('rest-of-the-page')) {
+        const found = check(find(parsed, '*'));
+        if (find(parsed, '#rest-of-the-page').length === 0) {
             found.push('rest of the page is hidden');
         }
         if (found.length > 0) {
             failures.push(name + ': ' + [...new Set(found)].join(', '));
         }
-        if (!parsed.querySelector('meta')) {
+        if (find(parsed, 'meta').length === 0) {
             live.push([name, html]); // a "<meta>" (only in the raw mode) could load another page
         }
     });
@@ -142,7 +145,10 @@ echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Sanitize
     document.body.dataset.suitesDetails = failures.slice(0, 5).join(' || ');
     document.body.dataset.suitesExecuted = executed > 0 ? 'true' : 'false';
     document.body.dataset.suitesStatus = failures.length === 0 ? 'pass' : 'fail';
-})();
+})().catch((error) => {
+    document.body.dataset.suitesDetails = String(error);
+    document.body.dataset.suitesStatus = 'error';
+});
 </script>
 HTML
     , "\n</body></html>\n";
