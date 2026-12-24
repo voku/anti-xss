@@ -2319,6 +2319,8 @@ final class AntiXSS
             //         replace the properties of the document ("DOM clobbering")
             //       - an unquoted value without whitespace, quotes, control chars, brackets, backslashes and ";", that has a
             //         ":" only in "http(s)://", "mailto:" and "tel:", and a "=" or "&" only in the query string of a URL
+            //       - no evil attribute without a value, e.g. from "addEvilAttributes()", because
+            //         "_remove_evil_attributes()" only finds them with a value
             //
             //       Otherwise only the quoted attributes are kept, see below.
             //
@@ -2339,6 +2341,11 @@ final class AntiXSS
                 ) === 1
                 &&
                 isset($matches[1])
+                &&
+                \preg_match(
+                    '/(?<![^\t\n\f\r ])(?=[^\t\n\f\r \/])(?:' . \implode('|', $this->_evil_attributes_regex) . ')(?![^\t\n\f\r \/])/ius',
+                    \preg_replace('/"[^"]*+"|\'[^\']*+\'/', '', $str) ?? $str
+                ) === 0
             ) {
                 return $str;
             }

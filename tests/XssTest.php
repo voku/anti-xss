@@ -4632,6 +4632,37 @@ nodeValue+outerHTML>/*click me', $str);
         }
     }
 
+    public function testEvilAttributesWithoutValueAreRemovedFromLinks()
+    {
+        foreach (
+            [
+                '<a href="/a.pdf" download>x</a>'          => '<a href="/a.pdf">x</a>',
+                '<a href="/a.pdf" DOWNLOAD title=b>x</a>'  => '<a href="/a.pdf">x</a>',
+                "<a download\nhref='/a.pdf'>x</a>"         => "<a \nhref='/a.pdf'>x</a>",
+                '<img src="a.png" data-foo-1 />'           => '<img src="a.png" />',
+            ] as $html => $expected
+        ) {
+            $antiXss = new AntiXSS();
+            $antiXss->addEvilAttributes(['download', '(?:data-(foo|bar)-\\d+)']);
+            static::assertSame($expected, $antiXss->xss_clean($html));
+            static::assertTrue($antiXss->isXssFound(), $html);
+        }
+
+        // ... but the same word in a value is only text
+        $html = '<a href=/a.pdf title="a download of the form" class=download>x</a>';
+        $antiXss = new AntiXSS();
+        $antiXss->addEvilAttributes(['download']);
+        static::assertSame($html, $antiXss->xss_clean($html));
+        static::assertFalse($antiXss->isXssFound());
+
+        // ... and without evil attributes nothing is removed
+        $html = '<a  href="/a.pdf"  download style>x</a>';
+        $antiXss = new AntiXSS();
+        $antiXss->removeEvilAttributes(['style', 'shadowrootmode', 'shadowroot', 'srcdoc', 'xmlns:xdp', 'formaction', 'form', 'xlink:href', 'seekSegmentTime', 'FSCommand']);
+        static::assertSame($html, $antiXss->xss_clean($html));
+        static::assertFalse($antiXss->isXssFound());
+    }
+
     public function testLinkIsCheckedBehindEverySeparator()
     {
         foreach ([' ', "\t", "\n", "\r", "\f", "\r\n", '/', ' / ', ''] as $separator) {
