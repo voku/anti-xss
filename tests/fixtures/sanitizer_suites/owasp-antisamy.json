@@ -198,7 +198,7 @@
     ["<a href=\"blah\" rel=\"nofollow\">link</a>",null],
     ["<a href=\"blah\" bad=\"true\">link</a>",null],
     ["<a href=\"blah\" rel=\"blh\">link</a>",null],
-    ["<a href=\"blah\" rel=\"nofollow\" rel=\"nofollow\">link</a>","<a href=\"blah\" rel=\"nofollow\">link</a>"],
+    ["<a href=\"blah\" rel=\"nofollow\" rel=\"nofollow\">link</a>",null],
     ["a href=\"blah\">link</a>",null]
   ],
   "AntiSamyTest::validateParamAsEmbed": [

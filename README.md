@@ -81,7 +81,8 @@ Scope and limits of this rule:
 - `removeNeverAllowedOnEventsAfterwards(['onAbort'])` still allows `onabort` (only names that are on the list).
 - The evil attributes that are plain names (`style`, `formaction`, `shadowrootmode`, ..., but not a regex from
   `addEvilAttributes()`) are removed by the same scan and fallback, so that a `>` inside of a quoted value does not
-  hide them, e.g. `<p title=">" style="...">`.
+  hide them, e.g. `<p title=">" style="...">`. The ones from `addEvilAttributes()` (also a regex) are also removed
+  without a value (e.g. `<p download>`), the default ones do nothing without a value.
 
 ### If PCRE fails
 
@@ -301,6 +302,11 @@ Add some strings to the "_do_not_close_html_tags"-array.
 ## addEvilAttributes(string[] $strings): $this
 <a href="#voku-php-readme-class-methods">↑</a>
 Add some strings to the "_evil_attributes"-array.
+
+<p>
+<br />
+INFO: These attributes are removed from every tag, also if they have no value (e.g. "download").
+</p>
 
 **Parameters:**
 - `string[] $strings`

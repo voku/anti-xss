@@ -3,6 +3,9 @@
 ### 4.2.3 (2026-12-24)
 
 - fix: harmless attributes without quotes or without a value are kept in "a", "img", "audio", "video" and "source" tags (e.g. `<img src=a.png width=96>` or `<a href="/a.pdf" download>`): before, only the quoted attributes were kept and the input was reported as XSS. All attributes of the tag have to be harmless, and "id" and "name" still need quotes
+- fix: a tag with only harmless attributes is not changed anymore because of a space before the ">" or a repeated attribute (e.g. `<a href="/x" >`), and it is not reported as XSS
+- fix: a "data:" address in the "href" / "src" of these tags is also removed if some of its chars are encoded, or if a quoted value in front of it contains a ">" (images like "data:image/png;base64,..." in "img" tags are still kept)
+- fix: attributes from "addEvilAttributes()" are also removed if they have no value, from every tag (e.g. `<p download>`)
 - fix: the "href" / "src" of these tags is also checked in a new line, directly behind another attribute, with whitespace in front of the "=" and behind a similar name (e.g. "data-href")
 - fix: text in "data-href" / "data-src" is not taken for a link anymore, e.g. `<a data-href="window.foo" href="/x">` is kept
 - tests: add the html from the test suites of three other sanitizers (OWASP Java HTML Sanitizer, OWASP AntiSamy and HtmlSanitizer for .NET), also as a browser test

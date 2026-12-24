@@ -1,6 +1,6 @@
 {
   "ExamplesTest::testSlashdotRun": [
-    ["<p align=\"Right\" style=\"color:red\">Hello <b>bold</b> <tt>mono</tt> <script>alert(1)</script></p>\n<blockquote>quoted <a href=\"http://example.com/\" onclick=\"evil()\">link</a> <a href=\"javascript:alert(1)\">bad</a></blockquote>\n<quote>custom</quote><ecode>x &lt; y</ecode>","<p align=\"Right\" >Hello <b>bold</b> <tt>mono</tt> </p>\n<blockquote>quoted <a href=\"http://example.com/\">link</a> <a href=\"\">bad</a></blockquote>\n<quote>custom</quote><ecode>x &lt; y</ecode>"],
+    ["<p align=\"Right\" style=\"color:red\">Hello <b>bold</b> <tt>mono</tt> <script>alert(1)</script></p>\n<blockquote>quoted <a href=\"http://example.com/\" onclick=\"evil()\">link</a> <a href=\"javascript:alert(1)\">bad</a></blockquote>\n<quote>custom</quote><ecode>x &lt; y</ecode>","<p align=\"Right\" >Hello <b>bold</b> <tt>mono</tt> </p>\n<blockquote>quoted <a href=\"http://example.com/\" >link</a> <a href=\"\">bad</a></blockquote>\n<quote>custom</quote><ecode>x &lt; y</ecode>"],
     ["<p align=\"right\">Hello <b>bold</b> <tt>mono</tt> </p>\n<blockquote>quoted <a href=\"http://example.com/\" rel=\"nofollow\">link</a> bad</blockquote>\n<quote>custom</quote><ecode>x &lt; y</ecode>",null]
   ],
   "ExamplesTest::testEbayRun": [
@@ -3466,16 +3466,16 @@
   "SanitizersTest::testLinks": [
     ["<a href=\"foo.html\" rel=\"nofollow\">Link text</a>",null],
     ["<a href=\"foo.html\">Link text</a>",null],
-    ["<a href=\"foo.html\" onclick=\"alert(1337)\">Link text</a>","<a href=\"foo.html\">Link text</a>"],
+    ["<a href=\"foo.html\" onclick=\"alert(1337)\">Link text</a>","<a href=\"foo.html\" >Link text</a>"],
     ["<a href=\"http://example.com/x.html\" rel=\"nofollow\">Link text</a>",null],
-    ["<a href=\"http://example.com/x.html\" onclick=\"alert(1337)\">Link text</a>","<a href=\"http://example.com/x.html\">Link text</a>"],
+    ["<a href=\"http://example.com/x.html\" onclick=\"alert(1337)\">Link text</a>","<a href=\"http://example.com/x.html\" >Link text</a>"],
     ["<a href=\"https://example.com/x.html\" rel=\"nofollow\">Link text</a>",null],
-    ["<a href=\"https://example.com/x.html\" onclick=\"alert(1337)\">Link text</a>","<a href=\"https://example.com/x.html\">Link text</a>"],
+    ["<a href=\"https://example.com/x.html\" onclick=\"alert(1337)\">Link text</a>","<a href=\"https://example.com/x.html\" >Link text</a>"],
     ["<a href=\"HTTPS://example.com/x.html\" rel=\"nofollow\">Link text</a>",null],
-    ["<a href=\"HTTPS://example.com/x.html\" onclick=\"alert(1337)\">Link text</a>","<a href=\"HTTPS://example.com/x.html\">Link text</a>"],
+    ["<a href=\"HTTPS://example.com/x.html\" onclick=\"alert(1337)\">Link text</a>","<a href=\"HTTPS://example.com/x.html\" >Link text</a>"],
     ["<a href=\"//example.com/x.html\" rel=\"nofollow\">Link text</a>",null],
-    ["<a href=\"//example.com/x.html\" onclick=\"alert(1337)\">Link text</a>","<a href=\"//example.com/x.html\">Link text</a>"],
-    ["<a href=\"javascript:alert(1337).html\" onclick=\"alert(1337)\">Link text</a>","<a href=\"\">Link text</a>"],
+    ["<a href=\"//example.com/x.html\" onclick=\"alert(1337)\">Link text</a>","<a href=\"//example.com/x.html\" >Link text</a>"],
+    ["<a href=\"javascript:alert(1337).html\" onclick=\"alert(1337)\">Link text</a>","<a href=\"\" >Link text</a>"],
     ["<a name=\"header\" id=\"header\">Header text</a>",null]
   ],
   "SanitizersTest::testLinksRelAttributeAdditionsOrder": [
@@ -3510,7 +3510,7 @@
     ["<table></table>Hallo\n\nEnde\n\n",null]
   ],
   "SanitizersTest::testAndOrdering": [
-    ["xss<a href=\"http://www.google.de\" style=\"color:red\" onmouseover=alert(1) onmousemove=\"alert(2)\" onclick=alert(3)>g<img src=\"http://example.org\"/>oogle</a>","xss<a href=\"http://www.google.de\">g<img src=\"http://example.org\"/>oogle</a>"],
+    ["xss<a href=\"http://www.google.de\" style=\"color:red\" onmouseover=alert(1) onmousemove=\"alert(2)\" onclick=alert(3)>g<img src=\"http://example.org\"/>oogle</a>","xss<a href=\"http://www.google.de\"  >g<img src=\"http://example.org\"/>oogle</a>"],
     ["xss<a href=\"http://www.google.de\" style=\"color:red\" rel=\"nofollow\">g<img src=\"http://example.org\" />oogle</a>","xss<a href=\"http://www.google.de\"  rel=\"nofollow\">g<img src=\"http://example.org\" />oogle</a>"]
   ],
   "SanitizersTest::testAngularBindingsInSanitizedCode": [
