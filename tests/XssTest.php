@@ -4643,9 +4643,29 @@ nodeValue+outerHTML>/*click me', $str);
             }
         }
 
+        // ... also with whitespace in front of the "=" and if the end of another name looks like a link
+        foreach (['%s ="data:x"', "%s\n= 'data:x'", 'data-%s="/x" %s="data:x"', "data-%s=/x\n%s = \"data:x\"", 'x%s="" %s="data:x"'] as $attributes) {
+            foreach (['a' => 'href', 'img' => 'src'] as $tag => $attribute) {
+                $html = '<' . $tag . ' ' . \str_replace('%s', $attribute, $attributes) . '>';
+                $antiXss = new AntiXSS();
+                static::assertFalse(\strpos($antiXss->xss_clean($html), 'data:'), $html);
+                static::assertTrue($antiXss->isXssFound(), $html);
+            }
+        }
+
         // text that looks like a link is kept
-        $html = '<a title="see /href=x and \'href=y\'" href="/x">y</a>';
-        static::assertSame($html, (new AntiXSS())->xss_clean($html));
+        foreach (
+            [
+                '<a title="see /href=x and \'href=y\'" href="/x">y</a>',
+                '<a data-href="see window.foo and \'href=y\'">y</a>',
+                '<a data-href="see window.foo and href=y" href="/x">y</a>',
+                '<img data-src="see window.foo and src=y" src="/x">',
+            ] as $html
+        ) {
+            $antiXss = new AntiXSS();
+            static::assertSame($html, $antiXss->xss_clean($html));
+            static::assertFalse($antiXss->isXssFound(), $html);
+        }
     }
 
     public function testLongTagWithManyLinkAttributesIsNotQuadratic()

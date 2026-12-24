@@ -25,8 +25,8 @@ if (\count($argv) > 1 && !$rawMode) {
 $cases = [];
 foreach (['mganss-htmlsanitizer', 'owasp-antisamy', 'owasp-java-html-sanitizer'] as $suite) {
     $tests = \json_decode((string) \file_get_contents(\dirname(__DIR__) . '/fixtures/sanitizer_suites/' . $suite . '.json'), true);
-    if (!$tests) {
-        throw new \RuntimeException('The fixture of the suite "' . $suite . '" is missing.');
+    if (!$tests || \array_filter($tests) !== $tests) {
+        throw new \RuntimeException('The fixture of the suite "' . $suite . '" is missing or not complete.');
     }
     foreach ($tests as $test => $strings) {
         foreach ($strings as $i => list($input)) {
@@ -36,6 +36,9 @@ foreach (['mganss-htmlsanitizer', 'owasp-antisamy', 'owasp-java-html-sanitizer']
             ];
         }
     }
+}
+if (\count($cases) < 3000) {
+    throw new \RuntimeException('Strings of the sanitizer suites are missing.');
 }
 
 $nonce = \bin2hex(\random_bytes(16));

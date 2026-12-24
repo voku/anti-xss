@@ -2815,7 +2815,7 @@ final class AntiXSS
                 '/(=[^\t\n\f\r \/>=]*+|[^\t\n\f\r \/>=]++)'
                 . '(?:[\t\n\f\r ]*+=[\t\n\f\r ]*+(?:("[^"]*+"|\'[^\']*+\')|[^\t\n\f\r >"\'][^\t\n\f\r >]*+|["\'].*+)|(*SKIP)(*FAIL))/s',
                 static function ($matches) use ($search, &$otherValues) {
-                    if (!isset($matches[2]) || \strpbrk($matches[2], '<>') !== false || \stripos($matches[1], $search) !== false) {
+                    if (!isset($matches[2]) || \strpbrk($matches[2], '<>') !== false || \strcasecmp($matches[1], $search) === 0) {
                         return $matches[0];
                     }
 
@@ -2835,10 +2835,12 @@ final class AntiXSS
 
         // filter for "$search"-attributes
         //
-        // INFO: behind everything that can be in front of an attribute for the HTML tokenizer, e.g. also in a new line
-        if (\preg_match('#(?:^|[\t\n\f\r "\'\/])' . \preg_quote($search, '#') . '[\t\n\f\r ]*+=#iu', $attributes) !== 0) {
+        // INFO: behind everything that can be in front of an attribute for the HTML tokenizer, e.g. also in a new line, but
+        //       not at the end of another name, e.g. "data-href"
+        $searchRegex = '(?<![^\t\n\f\r "\'\/])' . \preg_quote($search, '#');
+        if (\preg_match('#' . $searchRegex . '[\t\n\f\r ]*+=#iu', $attributes) !== 0) {
             // 1: whitespace before "=", 2: whitespace after "=", 3: quote wrapper, 4: attribute value
-            $pattern = '#' . \preg_quote($search, '#') . '([\t\n\f\r ]*)=([\t\n\f\r ]*)([\'"])(.*)(?:\3)#isU';
+            $pattern = '#' . $searchRegex . '([\t\n\f\r ]*)=([\t\n\f\r ]*)([\'"])(.*)(?:\3)#isU';
             $matchInner = [];
             $foundSomethingBad = false;
             $isValidAttributeUrl = false;
@@ -2890,7 +2892,7 @@ final class AntiXSS
                 // INFO: "(*COMMIT)" limits the search to the first "$search=" without quotes: ".*" reaches everything
                 //       behind it, so a later "$search=" can not match if this one does not, but without the PCRE-JIT
                 //       every one of them did scan the rest of the tag again (quadratic runtime)
-                $pattern = '#' . $search . '=[\t\n\f\r ]*+(?:'
+                $pattern = '#' . $searchRegex . '[\t\n\f\r ]*+=[\t\n\f\r ]*+(?:'
                     . '"[^"]*?' . $patternTmp . '[^"]*+(?:"|$)|'
                     . '\'[^\']*?' . $patternTmp . '[^\']*+(?:\'|$)|'
                     . '(?!["\'])(*COMMIT).*' . $patternTmp . ')#ius';
