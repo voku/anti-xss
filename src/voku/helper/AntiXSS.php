@@ -69,7 +69,7 @@ final class AntiXSS
     /**
      * Regex for a ":" that can be encoded.
      */
-    private const ENCODED_COLON_REGEX = '(?::|&colon;|&\#0*+58;?|&\#x0*+3a;?)';
+    private const ENCODED_COLON_REGEX = '(?::|&colon;|&\#0*+58(?:;|(?![0-9]))|&\#x0*+3a(?:;|(?![0-9a-f])))';
 
     /**
      * The name (key) of the "never allowed"-rule for "data:...base64,", as in older versions.
@@ -2847,7 +2847,12 @@ final class AntiXSS
                         if (
                             \preg_match($dataUrlRegex, $value) === 0
                             ||
-                            ($search === 'src' && $this->_is_base64_image(\html_entity_decode($value, \ENT_QUOTES | \ENT_HTML5, 'UTF-8')))
+                            (
+                                $search === 'src'
+                                &&
+                                // INFO: the browser removes tabs and newlines from a URL
+                                $this->_is_base64_image(\str_replace(["\t", "\n", "\r"], '', \html_entity_decode($value, \ENT_QUOTES | \ENT_HTML5, 'UTF-8')))
+                            )
                         ) {
                             return $matches[0];
                         }
@@ -3659,8 +3664,12 @@ final class AntiXSS
         $whitespace = " \t\n\f\r";
         $budget = 8 * $length + 4096;
 
-        /** @var array<int, array{0: int, 1: int}> $ranges [start, end) offsets of the attributes */
+        /** @var array<int, int> $ranges start => end (exclusive) offsets of the attributes */
         $ranges = [];
+
+        // number of the "$ranges" without a value: they are not limited, because the fallback can not tell them from
+        // text (if there are too many others, the next pass of the loop in "_do()" removes them)
+        $rangesWithoutValue = 0;
 
         // bitmap: "\1" at the positions where a scan was in the "before attribute name" state
         $visited = null;
@@ -3710,8 +3719,8 @@ final class AntiXSS
             $budget -= $i - $pos;
 
             while ($i < $length) {
-                if ($budget < 0 || \count($ranges) > 10000) {
-                    return $this->_remove_event_handler_attributes_fail_closed($str);
+                if ($budget < 0 || \count($ranges) - $rangesWithoutValue > 10000) {
+                    return $this->_remove_event_handler_attributes_fail_closed($str, $budget < 0);
                 }
 
                 // "before attribute name", "self-closing start tag" and "after attribute value (quoted)" state
@@ -3747,7 +3756,8 @@ final class AntiXSS
                         &&
                         \preg_match('/^(?:' . \implode('|', $this->_added_evil_attributes_regex) . ')$/Dius', (string) \substr($str, $nameStart, $nameLength)) !== 0
                     ) {
-                        $ranges[] = [$nameStart, $nameStart + $nameLength];
+                        $ranges[$nameStart] = $nameStart + $nameLength;
+                        ++$rangesWithoutValue;
                     }
 
                     continue;
@@ -3786,15 +3796,14 @@ final class AntiXSS
                     &&
                     !isset($this->_allowed_on_event_attributes[\strtolower((string) \substr($str, $nameStart, $nameLength))])
                 ) {
-                    $ranges[] = [$nameStart, $valueEnd];
+                    $ranges[$nameStart] = $valueEnd;
                 } elseif (isset($evilNames[\strtolower((string) \substr($str, $nameStart, $nameLength))])) {
                     // INFO: an evil attribute (e.g. "style") is also found here, if a quoted value in front of it
                     //       contains a ">", e.g. '<p title=">" style="...">' ("_remove_evil_attributes()" only looks
                     //       at '<[^>]+'); without a closing quote, the value ends at whitespace or ">", like there
-                    $ranges[] = [
-                        $nameStart,
-                        $closingQuote === false ? $valueStart + \strcspn($str, $whitespace . '>', $valueStart) : $valueEnd,
-                    ];
+                    $ranges[$nameStart] = $closingQuote === false
+                        ? $valueStart + \strcspn($str, $whitespace . '>', $valueStart)
+                        : $valueEnd;
                 }
             }
         }
@@ -3806,24 +3815,19 @@ final class AntiXSS
         }
 
         // the scans of different starts can find overlapping attributes: remove the union of all ranges
-        \usort(
-            $ranges,
-            static function ($a, $b) {
-                return $a[0] <=> $b[0];
-            }
-        );
+        \ksort($ranges);
 
         $result = '';
         $offset = 0;
-        foreach ($ranges as $range) {
-            if ($range[1] <= $offset) {
+        foreach ($ranges as $start => $end) {
+            if ($end <= $offset) {
                 continue;
             }
 
-            if ($range[0] >= $offset) {
-                $result .= \substr($str, $offset, $range[0] - $offset) . $this->_replacement;
+            if ($start >= $offset) {
+                $result .= \substr($str, $offset, $start - $offset) . $this->_replacement;
             }
-            $offset = $range[1];
+            $offset = $end;
         }
 
         return $result . \substr($str, $offset);
@@ -3856,10 +3860,11 @@ final class AntiXSS
      * </p>
      *
      * @param string $str
+     * @param bool   $withoutValue <p>Also remove the names from "addEvilAttributes()" without a value.</p>
      *
      * @return string
      */
-    private function _remove_event_handler_attributes_fail_closed($str)
+    private function _remove_event_handler_attributes_fail_closed($str, $withoutValue)
     {
         $replacement = $this->_replacement;
 
@@ -3880,7 +3885,7 @@ final class AntiXSS
             $str
         );
 
-        if ($tmp !== null && $this->_added_evil_attributes_regex !== []) {
+        if ($withoutValue && $tmp !== null && $this->_added_evil_attributes_regex !== []) {
             $tmp = \preg_replace(
                 '/(?<=[\t\n\f\r \/"\'])(?:' . \implode('|', $this->_added_evil_attributes_regex) . ')(?=[\t\n\f\r \/>]|$)/ius',
                 $replacement,
@@ -5007,7 +5012,7 @@ final class AntiXSS
      *
      * <p>
      * <br />
-     * INFO: These attributes are removed from every tag, also if they have no value (e.g. "download").
+     * INFO: These attributes are also removed if they have no value (e.g. "download").
      * </p>
      *
      * @param string[] $strings

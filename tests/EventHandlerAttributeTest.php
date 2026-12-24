@@ -520,7 +520,7 @@ final class EventHandlerAttributeTest extends \PHPUnit\Framework\TestCase
         $antiXss = new AntiXSS();
         $input = '<div class=keep onfoo="1" data-x=1>online</div>';
 
-        static::assertSame('<div class=keep  data-x=1>online</div>', $method->invoke($antiXss, $input));
+        static::assertSame('<div class=keep  data-x=1>online</div>', $method->invoke($antiXss, $input, true));
 
         $backtrackLimit = \ini_get('pcre.backtrack_limit');
         $jit = \ini_get('pcre.jit');
@@ -528,7 +528,7 @@ final class EventHandlerAttributeTest extends \PHPUnit\Framework\TestCase
         \ini_set('pcre.backtrack_limit', '1');
 
         try {
-            $output = $method->invoke($antiXss, $input);
+            $output = $method->invoke($antiXss, $input, true);
         } finally {
             \ini_set('pcre.backtrack_limit', (string) $backtrackLimit);
             \ini_set('pcre.jit', (string) $jit);

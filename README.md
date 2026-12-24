@@ -76,8 +76,8 @@ Scope and limits of this rule:
   It is also checked from `<` + `:`, `_` or any non-ASCII char (e.g. `<é:p onfoo=1>`): the XML parser of an XHTML page
   starts a tag there. Every non-ASCII char counts, on purpose more than the name start chars of XML (e.g. `<·p`).
 - Inputs with more than 10000 event handlers (or that exceed a linear scan budget) use a more conservative fallback,
-  that also removes `on...=` (after whitespace, `/` or a quote) in text. If PCRE fails, the scan still runs (it does
-  not use PCRE).
+  that also removes `on...=` (after whitespace, `/` or a quote) in text, and if the budget is exceeded also the names
+  from `addEvilAttributes()`. If PCRE fails, the scan still runs (it does not need PCRE).
 - `removeNeverAllowedOnEventsAfterwards(['onAbort'])` still allows `onabort` (only names that are on the list).
 - The evil attributes that are plain names (`style`, `formaction`, `shadowrootmode`, ..., but not a regex from
   `addEvilAttributes()`) are removed by the same scan and fallback, so that a `>` inside of a quoted value does not
@@ -305,7 +305,7 @@ Add some strings to the "_evil_attributes"-array.
 
 <p>
 <br />
-INFO: These attributes are removed from every tag, also if they have no value (e.g. "download").
+INFO: These attributes are also removed if they have no value (e.g. "download").
 </p>
 
 **Parameters:**

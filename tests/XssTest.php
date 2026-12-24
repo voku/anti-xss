@@ -4655,10 +4655,20 @@ nodeValue+outerHTML>/*click me', $str);
             static::assertTrue($antiXss->isXssFound(), $html);
         }
 
-        // ... also in the fallback for too many attributes
+        // ... also from many tags and in the fallback for too many attributes, but the text is kept
+        foreach (['<p download>', '<p download="x">', '<p download download=1>'] as $tag) {
+            $antiXss = new AntiXSS();
+            $antiXss->addEvilAttributes(['download']);
+            static::assertSame(
+                \str_repeat($tag === '<p download download=1>' ? '<p  >' : '<p >', 10002) . '<p >x</p><a href="/download/a.pdf">a download of b</a>',
+                $antiXss->xss_clean(\str_repeat($tag, 10002) . '<p download>x</p><a href="/download/a.pdf">a download of b</a>'),
+                $tag
+            );
+        }
+        // ... and in the fallback for too many starts of a tag in a value
         $antiXss = new AntiXSS();
         $antiXss->addEvilAttributes(['download']);
-        static::assertFalse(\stripos($antiXss->xss_clean('<p ' . \str_repeat(' download', 11000) . '>'), 'download'));
+        static::assertFalse(\stripos($antiXss->xss_clean('<p x=' . \str_repeat('<b/y=', 2000) . ' download>'), 'download'));
 
         // ... but the same word in a value, in another name or in a text is kept
         foreach (
@@ -4729,8 +4739,17 @@ nodeValue+outerHTML>/*click me', $str);
         }
 
         // ... but an image is kept
-        $html = '<img src="data&#x3A;image&#x2F;png&#x3B;base64,iVBORw0KGgo&#x3D;" alt="x">';
-        static::assertSame($html, (new AntiXSS())->xss_clean($html));
+        foreach (
+            [
+                '<img src="data&#x3A;image&#x2F;png&#x3B;base64,iVBORw0KGgo&#x3D;" alt="x">',
+                '<img src="da&Tab;ta&colon;image/png;&#10;base64,iVBORw0KGgo&#x3D;" alt="x">',
+                // ... and this is no ":"
+                '<a href="data&#580;x">x</a>',
+                '<a href="data&#x3ab;x">x</a>',
+            ] as $html
+        ) {
+            static::assertSame($html, (new AntiXSS())->xss_clean($html));
+        }
 
         // text that looks like a link is kept
         foreach (
