@@ -40,9 +40,9 @@ if (\count($cases) < 3000) {
 $nonce = \bin2hex(\random_bytes(16));
 $json = \json_encode($cases, \JSON_HEX_TAG | \JSON_HEX_AMP | \JSON_HEX_APOS | \JSON_HEX_QUOT | \JSON_THROW_ON_ERROR);
 
-echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Sanitizer suites</title></head><body>', "\n",
-    '<script nonce="', $nonce, '">const NONCE = "', $nonce, '"; const CASES = ', $json, ';</script>', "\n",
-    <<<HTML
+echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Sanitizer suites</title></head><body>', "\n";
+echo '<script nonce="', $nonce, '">const NONCE = "', $nonce, '"; const CASES = ', $json, ';</script>', "\n";
+echo <<<HTML
 <script nonce="{$nonce}">
 (async () => {
     // independent of the lists in the library
@@ -150,5 +150,6 @@ echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Sanitize
     document.body.dataset.suitesStatus = 'error';
 });
 </script>
-HTML
-    , "\n</body></html>\n";
+</body></html>
+
+HTML;
