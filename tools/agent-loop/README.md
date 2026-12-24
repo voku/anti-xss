@@ -16,7 +16,7 @@ Run `agent-loop` from the repository root so its project root remains the
 `anti-xss` checkout while workflow state stays below `.agent-loop/`:
 
 ```bash
-tools/agent-loop/vendor/bin/agent-loop init paths
+tools/agent-loop/vendor/bin/agent-loop setup paths
 tools/agent-loop/vendor/bin/agent-loop verify
 ```
 
