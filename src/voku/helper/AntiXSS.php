@@ -2312,6 +2312,37 @@ final class AntiXSS
         }
 
         if (\strpos($str, '=') !== false) {
+            // INFO: Unquoted values and attributes without a value are kept, too, but only if every attribute of the tag is
+            //       harmless, e.g. '<img src=a.png width=96>' or '<a href="/a.pdf" download>':
+            //
+            //       - a simple name, that is no event handler; and no "id" or "name" without quotes, because they can
+            //         replace the properties of the document ("DOM clobbering")
+            //       - an unquoted value without whitespace, quotes, control chars, brackets, backslashes and ";", that has a
+            //         ":" only in "http(s)://", "mailto:" and "tel:", and a "=" or "&" only in the query string of a URL
+            //
+            //       Otherwise only the quoted attributes are kept, see below.
+            //
+            // INFO: group 1 matches (nothing) at an attribute without quotes; the parts are possessive (linear runtime)
+            $ws = '[\t\n\f\r ]';
+            $end = '(?![^\t\n\f\r ])';
+            $char = '[\p{L}\p{N}_.,~\/@+\-]|%[\da-f]{2}';
+            if (
+                \preg_match(
+                    '/^(?:' . $ws . '*+(?<![^\t\n\f\r ])(?!on)(?-i:[a-zA-Z][a-zA-Z\d_\-]*+)(?:'
+                    . $ws . '*+=' . $ws . '*+(?:"[^"<>]*+"|\'[^\'<>]*+\')' . $end . '|'
+                    . '(?<![\t\n\f\r ]id|^id|[\t\n\f\r ]name|^name)()(?:' . $ws . '*+=' . $ws . '*+(?=[^\t\n\f\r ])'
+                    . '(?:https?:\/\/|mailto:|tel:)?+(?:' . $char . ')*+'
+                    . '(?:[?\#](?:' . $char . '|[?=\#]|&(?:amp;)?+(?=[a-z][a-z\d_\-]*+=))*+)?+' . $end . ')?+'
+                    . '))++' . $ws . '*+\/?$/Diu',
+                    $str,
+                    $matches
+                ) === 1
+                &&
+                isset($matches[1])
+            ) {
+                return $str;
+            }
+
             // INFO: "(?<!\s)" + "(?<![\p{L}...])" -> see "_decode_entity()", the same for the whitespace before the name
             $matchesTmp = $this->_find_quoted_attributes('(?<!\s)\s*(?<![\p{L}\d_\-\[\]])[\p{L}\d_\-\[\]]++[)$]?+\s*=\s*(?:(["\'])(?:[^\1]*?)\\1|\\\"(?:[^"]*?)\\\")', $str);
             if ($matchesTmp === null) {
@@ -2803,9 +2834,11 @@ final class AntiXSS
         $replacer = $this->_filter_attributes($attributes);
 
         // filter for "$search"-attributes
-        if (\preg_match('#(?:^|[ \t])' . \preg_quote($search, '#') . '[ \t]*=#iu', $attributes) !== 0) {
+        //
+        // INFO: behind everything that can be in front of an attribute for the HTML tokenizer, e.g. also in a new line
+        if (\preg_match('#(?:^|[\t\n\f\r "\'\/])' . \preg_quote($search, '#') . '[\t\n\f\r ]*+=#iu', $attributes) !== 0) {
             // 1: whitespace before "=", 2: whitespace after "=", 3: quote wrapper, 4: attribute value
-            $pattern = '#' . \preg_quote($search, '#') . '([ \t]*)=([ \t]*)([\'"])(.*)(?:\3)#isU';
+            $pattern = '#' . \preg_quote($search, '#') . '([\t\n\f\r ]*)=([\t\n\f\r ]*)([\'"])(.*)(?:\3)#isU';
             $matchInner = [];
             $foundSomethingBad = false;
             $isValidAttributeUrl = false;
@@ -2857,7 +2890,7 @@ final class AntiXSS
                 // INFO: "(*COMMIT)" limits the search to the first "$search=" without quotes: ".*" reaches everything
                 //       behind it, so a later "$search=" can not match if this one does not, but without the PCRE-JIT
                 //       every one of them did scan the rest of the tag again (quadratic runtime)
-                $pattern = '#' . $search . '=[ \t]*+(?:'
+                $pattern = '#' . $search . '=[\t\n\f\r ]*+(?:'
                     . '"[^"]*?' . $patternTmp . '[^"]*+(?:"|$)|'
                     . '\'[^\']*?' . $patternTmp . '[^\']*+(?:\'|$)|'
                     . '(?!["\'])(*COMMIT).*' . $patternTmp . ')#ius';
@@ -3181,12 +3214,16 @@ final class AntiXSS
                 continue;
             }
 
+            // INFO: "stripos()" converts the whole string to lowercase for every call (quadratic runtime)
+            $strLower = \strtolower($str);
+            $attrName = \strtolower($attrName);
+
             $length = \strlen($str);
             $needleLen = \strlen($attrName);
             $result = '';
             $offset = 0;
 
-            while ($offset < $length && ($pos = \stripos($str, $attrName, $offset)) !== false) {
+            while ($offset < $length && ($pos = \strpos($strLower, $attrName, $offset)) !== false) {
                 $result .= \substr($str, $offset, $pos - $offset);
                 $cursor = $pos + $needleLen;
 

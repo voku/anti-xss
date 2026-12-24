@@ -46,6 +46,15 @@ handling:
 - **JavaScript** (`<script>`, event handlers, `javascript:` URLs) and **CSS** (`<style>`, `style` attributes): not
   supported; use JSON encoding / a CSS-specific allowlist.
 
+Also in the HTML body context, `xss_clean()` removes what can run a script, but it does not repair the HTML:
+
+- **Tags are not balanced**: a tag that is not closed (e.g. a link) also applies to the rest of the page, and an end tag
+  like `</div>` can close an element of the page.
+- **`id` and `name` are kept**: check that they do not conflict with the names that the scripts of the page use
+  ("DOM clobbering").
+- In `a`, `img`, `audio`, `video` and `source` tags, attributes without quotes (e.g. `width=96`) are only kept if all
+  attributes of the tag are harmless; `id` and `name` need quotes there.
+
 See the [OWASP XSS Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html)
 for context-specific output encoding.
 

@@ -71,7 +71,7 @@ final class JsXssTest extends \PHPUnit\Framework\TestCase
         static::assertSame('<a title=\'"\'>', (new AntiXSS())->xss_clean('<a title=\'"\'>'));
 
         // 没有双引号括起来的属性值
-        static::assertSame('<a >', (new AntiXSS())->xss_clean('<a title=home>'));
+        static::assertSame('<a title=home>', (new AntiXSS())->xss_clean('<a title=home>'));
         static::assertSame('<a >', (new AntiXSS())->xss_clean('<a title=abc("d")>'));
         static::assertSame('<a >', (new AntiXSS())->xss_clean('<a title=abc(\'d\')>'));
 
@@ -85,19 +85,19 @@ final class JsXssTest extends \PHPUnit\Framework\TestCase
         // 畸形属性格式
         static::assertSame('<a target = "_blank" title ="bbb">', (new AntiXSS())->xss_clean('<a target = "_blank" title ="bbb">'));
         static::assertSame('<a target = \'_blank\' title =\'bbb\'>', (new AntiXSS())->xss_clean("<a target = '_blank' title ='bbb'>"));
-        static::assertSame('<a >', (new AntiXSS())->xss_clean('<a target=_blank title=bbb>'));
+        static::assertSame('<a target=_blank title=bbb>', (new AntiXSS())->xss_clean('<a target=_blank title=bbb>'));
         static::assertSame('<a target = "_blank"  title =  "bbb">', (new AntiXSS())->xss_clean('<a target = "_blank" title =  title =  "bbb">'));
         static::assertSame('<a target = " _blank "  title =  "bbb">', (new AntiXSS())->xss_clean('<a target = " _blank " title =  title =  "bbb">'));
         static::assertSame('<a   title =  "bbb">', (new AntiXSS())->xss_clean('<a target = _blank title =  title =  "bbb">'));
         static::assertSame('<a   title =  "bbb">', (new AntiXSS())->xss_clean('<a target = ' . 0x42 . '_blank' . 0x42 . ' title =  title =  "bbb">'));
-        static::assertSame('<img  title="xxx">', (new AntiXSS())->xss_clean('<img width = 100    height     =200 title="xxx">'));
-        static::assertSame('<img >', (new AntiXSS())->xss_clean('<img width = 100    height     =200 title=xxx>'));
-        static::assertSame('<img >', (new AntiXSS())->xss_clean('<img width = 100    height     =200 title= xxx>'));
-        static::assertSame('<img  title= "xxx">', (new AntiXSS())->xss_clean('<img width = 100    height     =200 title= "xxx">'));
-        static::assertSame('<img  title= \'xxx\'>', (new AntiXSS())->xss_clean('<img width = 100    height     =200 title= \'xxx\'>'));
-        static::assertSame('<img  title = \'xxx\'>', (new AntiXSS())->xss_clean('<img width = 100    height     =200 title = \'xxx\'>'));
-        static::assertSame('<img  title= "xxx" alt="yyy">', (new AntiXSS())->xss_clean('<img width = 100    height     =200 title= "xxx" no=yes alt="yyy">'));
-        static::assertSame('<img  title= "xxx" alt="\'yyy\'">', (new AntiXSS())->xss_clean('<img width = 100    height     =200 title= "xxx" no=yes alt="\'yyy\'">'));
+        static::assertSame('<img width = 100    height     =200 title="xxx">', (new AntiXSS())->xss_clean('<img width = 100    height     =200 title="xxx">'));
+        static::assertSame('<img width = 100    height     =200 title=xxx>', (new AntiXSS())->xss_clean('<img width = 100    height     =200 title=xxx>'));
+        static::assertSame('<img width = 100    height     =200 title= xxx>', (new AntiXSS())->xss_clean('<img width = 100    height     =200 title= xxx>'));
+        static::assertSame('<img width = 100    height     =200 title= "xxx">', (new AntiXSS())->xss_clean('<img width = 100    height     =200 title= "xxx">'));
+        static::assertSame('<img width = 100    height     =200 title= \'xxx\'>', (new AntiXSS())->xss_clean('<img width = 100    height     =200 title= \'xxx\'>'));
+        static::assertSame('<img width = 100    height     =200 title = \'xxx\'>', (new AntiXSS())->xss_clean('<img width = 100    height     =200 title = \'xxx\'>'));
+        static::assertSame('<img width = 100    height     =200 title= "xxx" no=yes alt="yyy">', (new AntiXSS())->xss_clean('<img width = 100    height     =200 title= "xxx" no=yes alt="yyy">'));
+        static::assertSame('<img width = 100    height     =200 title= "xxx" no=yes alt="\'yyy\'">', (new AntiXSS())->xss_clean('<img width = 100    height     =200 title= "xxx" no=yes alt="\'yyy\'">'));
 
         // 过滤所有标签
         static::assertSame('<a title="xx">bb</a>', (new AntiXSS())->xss_clean('<a title="xx">bb</a>'));
