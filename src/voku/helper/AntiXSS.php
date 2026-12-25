@@ -5321,6 +5321,34 @@ final class AntiXSS
     }
 
     /**
+     * Get the entries of the list (with their keys) that are in the strings, too.
+     *
+     * <p>
+     * <br />
+     * INFO: The names of tags and attributes are case-insensitive in HTML. An entry can also be a regex, and there the
+     * case can matter: "\d" is not "\D". So an entry with a "\" or a "(" must be exactly the same.
+     * </p>
+     *
+     * @param string[] $list
+     * @param string[] $strings
+     *
+     * @return string[]
+     */
+    private function _findNames(array $list, array $strings): array
+    {
+        $normalize = static function ($string): string {
+            $string = (string) $string;
+
+            return \strpbrk($string, '\\(') === false ? \strtolower($string) : $string;
+        };
+
+        return \array_intersect_key(
+            $list,
+            \array_intersect(\array_map($normalize, $list), \array_map($normalize, $strings))
+        );
+    }
+
+    /**
      * Remove some strings from the "_evil_attributes"-array.
      *
      * <p>
@@ -5341,11 +5369,14 @@ final class AntiXSS
         // reset
         $this->_cache_evil_attributes_regex_string = '';
 
-        $this->_evil_attributes_regex = \array_diff(
+        $this->_evil_attributes_regex = \array_diff_key(
             $this->_evil_attributes_regex,
-            \array_intersect($strings, $this->_evil_attributes_regex)
+            $this->_findNames($this->_evil_attributes_regex, $strings)
         );
-        $this->_added_evil_attributes_regex = \array_diff($this->_added_evil_attributes_regex, $strings);
+        $this->_added_evil_attributes_regex = \array_diff_key(
+            $this->_added_evil_attributes_regex,
+            $this->_findNames($this->_added_evil_attributes_regex, $strings)
+        );
 
         $this->_rebuildEvilAttributesQuickChecksCache();
 
@@ -5373,9 +5404,9 @@ final class AntiXSS
         // reset
         $this->_cache__evil_html_tags_str = '';
 
-        $this->_evil_html_tags = \array_diff(
+        $this->_evil_html_tags = \array_diff_key(
             $this->_evil_html_tags,
-            \array_uintersect($this->_evil_html_tags, $strings, 'strcasecmp')
+            $this->_findNames($this->_evil_html_tags, $strings)
         );
 
         return $this;
@@ -5406,9 +5437,9 @@ final class AntiXSS
         $this->_cache_evil_attributes_regex_string = '';
         $this->_resetNeverAllowedOnEventsAfterwardsCache();
 
-        $removed = \array_uintersect($this->_never_allowed_on_events_afterwards, $strings, 'strcasecmp');
+        $removed = $this->_findNames($this->_never_allowed_on_events_afterwards, $strings);
 
-        $this->_never_allowed_on_events_afterwards = \array_diff(
+        $this->_never_allowed_on_events_afterwards = \array_diff_key(
             $this->_never_allowed_on_events_afterwards,
             $removed
         );
@@ -5511,7 +5542,8 @@ final class AntiXSS
     public function setReplacement($string): self
     {
         $defaultNeverAllowedRegex = $this->_getDefaultNeverAllowedRegex($this->_replacement);
-        $customNeverAllowedRegex = \array_diff_key($this->_never_allowed_regex, $defaultNeverAllowedRegex);
+        // INFO: also the default rules with another replacement, see "addNeverAllowedRegex()"
+        $customNeverAllowedRegex = \array_diff_assoc($this->_never_allowed_regex, $defaultNeverAllowedRegex);
         $removedNeverAllowedRegex = \array_diff_key($defaultNeverAllowedRegex, $this->_never_allowed_regex);
 
         $this->_replacement = (string) $string;
@@ -5524,10 +5556,8 @@ final class AntiXSS
         }
 
         if ($customNeverAllowedRegex !== []) {
-            $this->_never_allowed_regex = \array_merge(
-                $customNeverAllowedRegex,
-                $this->_never_allowed_regex
-            );
+            // INFO: no "array_merge()", it would renumber a regex like "123" (PHP uses an integer as the key)
+            $this->_never_allowed_regex = $customNeverAllowedRegex + $this->_never_allowed_regex;
         }
 
         if ($removedNeverAllowedRegex !== [] || $customNeverAllowedRegex !== []) {
