@@ -542,6 +542,28 @@ final class XssTest extends \PHPUnit\Framework\TestCase
         static::assertFalse($antiXss->isXssFound());
     }
 
+    public function testNeverAllowedRegexCanBeAddedAsAList()
+    {
+        $antiXss = new AntiXSS();
+        $antiXss->setReplacement('[removed]');
+        $antiXss->addNeverAllowedRegex(['foo123']);
+
+        static::assertSame('[removed] 0 test', $antiXss->xss_clean('foo123 0 test'));
+        static::assertTrue($antiXss->isXssFound());
+
+        static::assertSame('0 test', $antiXss->xss_clean('0 test'));
+        static::assertFalse($antiXss->isXssFound());
+    }
+
+    public function testNeverAllowedRegexReplacementCanBeChanged()
+    {
+        $antiXss = new AntiXSS();
+        $antiXss->addNeverAllowedRegex(['<!--' => '[comment]']);
+
+        static::assertSame('a [comment] b', $antiXss->xss_clean('a <!-- b'));
+        static::assertTrue($antiXss->isXssFound());
+    }
+
     public function testSetReplacementPreservesNeverAllowedRegexMutations()
     {
         $antiXss = new AntiXSS();

@@ -5076,10 +5076,16 @@ final class AntiXSS
             return $this;
         }
 
-        $this->_never_allowed_regex = \array_merge(
-            $strings,
-            $this->_never_allowed_regex
-        );
+        $neverAllowedRegex = [];
+        foreach ($strings as $key => $value) {
+            if (\is_int($key)) {
+                $neverAllowedRegex[(string) $value] = $this->_replacement;
+            } else {
+                $neverAllowedRegex[$key] = $value;
+            }
+        }
+
+        $this->_never_allowed_regex = $neverAllowedRegex + $this->_never_allowed_regex;
 
         $this->_rebuildNeverAllowedRegexCache();
 
