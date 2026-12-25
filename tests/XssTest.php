@@ -704,6 +704,40 @@ final class XssTest extends \PHPUnit\Framework\TestCase
         }
     }
 
+    public function testInvalidNaughtyJavascriptPatternIsUsedAsText()
+    {
+        $patterns = [
+            '$('        => '$%s',
+            'bar ('     => 'bar%s',
+            'foo[]'     => 'foo[]%s',
+            '*x'        => '*x%s',
+            'a#b'       => 'a#b%s',
+            'a\\'       => 'a\\%s',
+            'a)(b'      => 'a)(b%s',
+            '(a)\2'     => '(a)\2%s',
+            '(*UCP)foo' => '(*UCP)foo%s',
+        ];
+
+        // every pattern alone and all together
+        $tests = \array_keys($patterns);
+        $tests[] = $tests;
+        foreach ($tests as $test) {
+            $antiXss = new AntiXSS();
+            $antiXss->addNaughtyJavascriptPatterns((array) $test);
+            $message = 'testing: ' . \implode(' | ', (array) $test);
+
+            foreach ((array) $test as $pattern) {
+                $expected = \sprintf($patterns[$pattern], '&#40;1&#41;');
+                static::assertSame($expected, $antiXss->xss_clean(\sprintf($patterns[$pattern], '(1)')), $message);
+            }
+
+            // other texts are not changed and the default patterns still work
+            static::assertSame('Hello (world), <b>nice</b>', $antiXss->xss_clean('Hello (world), <b>nice</b>'), $message);
+            static::assertFalse($antiXss->isXssFound(), $message);
+            static::assertSame('eval &#40;1&#41; alert&#40;2&#41;', $antiXss->xss_clean('eval (1) alert(2)'), $message);
+        }
+    }
+
     public function testShortNamesOfEventsAfterwards()
     {
         $antiXss = new AntiXSS();

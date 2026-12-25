@@ -4952,9 +4952,8 @@ final class AntiXSS
             }
 
             if ($found === true) {
-                // INFO: "(?J)" allows the same group name in more than one regex
                 $str = $this->_replace_up_to_last_closing_parenthesis(
-                    '#(?J)(?<!\p{L})(?:' . \implode('|', $this->_naughty_javascript_patterns) . ')\s*\K\(.*\)#uisU',
+                    $this->_naughtyJavascriptRegex($this->_naughty_javascript_patterns),
                     $str
                 );
             }
@@ -4979,6 +4978,17 @@ final class AntiXSS
         }
 
         return (string) $str;
+    }
+
+    /**
+     * @param string[] $patterns
+     *
+     * @return string
+     */
+    private function _naughtyJavascriptRegex(array $patterns): string
+    {
+        // INFO: "(?J)" allows the same group name in more than one regex
+        return '#(?J)(?<!\p{L})(?:' . \implode('|', $patterns) . ')\s*\K\(.*\)#uisU';
     }
 
     /**
@@ -5311,7 +5321,7 @@ final class AntiXSS
      * <p>
      * <br />
      * INFO: An entry is the name of a function (e.g. "myFunction") or a regex for it, so e.g. "$.ajax" must be escaped:
-     *       "\$\.ajax"
+     *       "\$\.ajax". If the regex is not valid (e.g. "$("), it is used as text.
      * </p>
      *
      * @param string[] $strings
@@ -5322,6 +5332,21 @@ final class AntiXSS
     {
         if ($strings === []) {
             return $this;
+        }
+
+        foreach ($strings as $key => $string) {
+            // INFO: one invalid regex (e.g. "$(") would break the regex for all patterns, so that every string with
+            //       a "(" is neutralized; the "(" at the end is not needed, because it is always added to the pattern
+            //
+            // INFO: the regex must also be valid alone, because "a)(b" is only valid between the brackets of the
+            //       combined regex, and there it would disable the other patterns (e.g. "eval")
+            if (
+                @\preg_match('#(?J)' . $string . '#u', '') === false
+                ||
+                @\preg_match($this->_naughtyJavascriptRegex([$string]), '') === false
+            ) {
+                $strings[$key] = \preg_quote(\rtrim($string, '( '), '#');
+            }
         }
 
         $this->_naughty_javascript_patterns = \array_merge(
