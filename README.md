@@ -333,7 +333,7 @@ Add some strings to the "_naughty_javascript_patterns"-array.
 <p>
 <br />
 INFO: An entry is the name of a function (e.g. "myFunction") or a regex for it, so e.g. "$.ajax" must be escaped:
-      "\$\.ajax"
+      "\$\.ajax". If the regex is not valid (e.g. "$("), it is used as text.
 </p>
 
 **Parameters:**
