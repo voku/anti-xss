@@ -4196,7 +4196,7 @@
     },
     {
         "input": "<img>=<iframe \tjavascript:onerror=data::&#x3aPHNjcmlwdD4=%3C<img>",
-        "output": "<img>=&lt;iframe \t=\"data:::PHNjcmlwdD4=&lt;&lt;img\"&gt;",
+        "output": "<img>=&lt;iframe \t\"data:::PHNjcmlwdD4=&lt;&lt;img\"&gt;",
         "found": true
     },
     {

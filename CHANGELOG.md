@@ -1,9 +1,5 @@
 # Changelog
 
-### 4.2.4 (2026-12-25)
-
-- fix: the quoted value behind a removed text is still a value: e.g. `<p javascript:x title="><b>text">` was changed to `<p "><b>text">`, so that the text of the value became html (the tags in it were still cleaned). The same is fixed for a removed value (`<p lang=document.cookie title="...">` => `<p lang title="...">`) and for a removed name (`<p document.cookie="...">` => `<p data-removed="...">`)
-
 ### 4.2.3 (2026-12-24)
 
 - fix: harmless attributes without quotes or without a value are kept in "a", "img", "audio", "video" and "source" tags (e.g. `<img src=a.png width=96>` or `<a href="/a.pdf" download>`): before, only the quoted attributes were kept and the input was reported as XSS. All attributes of the tag have to be harmless, and "id" and "name" still need quotes

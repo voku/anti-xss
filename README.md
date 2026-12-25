@@ -50,6 +50,8 @@ Also in the HTML body context, `xss_clean()` removes what can run a script, but 
 
 - **Tags are not balanced**: a tag that is not closed (e.g. a link) also applies to the rest of the page, and an end tag
   like `</div>` can close an element of the page.
+- **A quoted value can become HTML**: if a text in front of it is removed, e.g. `<p javascript:x title="><b>text">` =>
+  `<p "><b>text">`. The tags in it are cleaned like any other HTML.
 - **`id` and `name` are kept**: check that they do not conflict with the names that the scripts of the page use
   ("DOM clobbering").
 - In `a`, `img`, `audio`, `video` and `source` tags, attributes without quotes (e.g. `width=96`) are only kept if all
