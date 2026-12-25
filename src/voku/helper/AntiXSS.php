@@ -1563,7 +1563,7 @@ final class AntiXSS
 
             // INFO: a letter, ":", "_" or a non-ASCII char; checked without a regex, because a regex can fail
             $nameStartChar = (string) \substr($str, $nameStart, 1);
-            if (\strspn($nameStartChar, ':_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ') === 0 && \ord($nameStartChar) < 0x80) {
+            if (\strspn($nameStartChar, ':_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ') === 0 && \strcmp($nameStartChar, "\x80") < 0) {
                 continue;
             }
 
