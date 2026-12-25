@@ -626,6 +626,12 @@ final class XssTest extends \PHPUnit\Framework\TestCase
         $antiXss->removeNeverAllowedStrAfterwards(['&lt;SCRIPT&gt;', '&lt;/SCRIPT&gt;']);
         static::assertSame($input, $antiXss->xss_clean($input));
 
+        $antiXss = new AntiXSS();
+        $antiXss->addNeverAllowedStrAfterwards(['[Foo]', 'Bar(1)']);
+        static::assertSame('a  ', $antiXss->xss_clean('a [foo] bar(1)'));
+        $antiXss->removeNeverAllowedStrAfterwards(['[fOO]', 'bAR(1)']);
+        static::assertSame('a [foo] bar(1)', $antiXss->xss_clean('a [foo] bar(1)'));
+
         // the extra checks for "srcdoc" are also used for "SRCDOC"
         $input = '`/SRCDOC&#61;x srcdoc:1alert(<script></script>';
         $antiXss = new AntiXSS();
@@ -686,6 +692,11 @@ final class XssTest extends \PHPUnit\Framework\TestCase
         static::assertSame('barbaz&#40;1&#41; bar &#40;2&#41;', $antiXss->xss_clean('barbaz(1) bar (2)'));
         static::assertSame('xy&#40;a, b&#41; eval &#40;3&#41; alert&#40;4&#41;', $antiXss->xss_clean('xy(a, b) eval (3) alert(4)'));
 
+        $antiXss = new AntiXSS();
+        $antiXss->addNaughtyJavascriptPatterns(['(?<name>x)y\k<name>', '(?<name>v)w']);
+        static::assertSame('<b>x (1)</b>', $antiXss->xss_clean('<b>x (1)</b>'));
+        static::assertSame('xyx&#40;1&#41; vw&#40;2&#41; xyv(3)', $antiXss->xss_clean('xyx(1) vw(2) xyv(3)'));
+
         foreach (['fo{2}' => 'foo(1)', '^foo' => 'foo(1)'] as $pattern => $input) {
             $antiXss = new AntiXSS();
             $antiXss->addNaughtyJavascriptPatterns([$pattern]);
@@ -719,10 +730,16 @@ final class XssTest extends \PHPUnit\Framework\TestCase
         // the built-in regexes still work
         static::assertSame('[removed]=1', $antiXss->xss_clean('document.location=1'));
 
-        // a shorter match of another regex does not remove a part of the match
-        $antiXss = (new AntiXSS())->setReplacement('[removed]');
-        $antiXss->addNeverAllowedRegex(['(?<name>foo)bar', 'foo']);
-        static::assertSame('1 [removed] 2 [removed] 3', $antiXss->xss_clean('1 foobar 2 foo 3'));
+        // the order is kept, so the longer match is removed
+        foreach ([['(?<name>foo)bar', 'foo'], ['foobar', '(?<name>foo)'], ['x', '(?<a>foo)bar', 'y', '(?<a>foo)', 'z']] as $regexes) {
+            $antiXss = (new AntiXSS())->setReplacement('[removed]');
+            $antiXss->addNeverAllowedRegex($regexes);
+            static::assertSame(
+                '1 [removed] 2 [removed] 3 [removed]=1',
+                $antiXss->xss_clean('1 foobar 2 foo 3 document.location=1'),
+                'testing: ' . \implode(' | ', $regexes)
+            );
+        }
     }
 
     public function testReplacementWithDollarBackslashOrDigit()

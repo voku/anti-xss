@@ -749,8 +749,8 @@ final class AntiXSS
     private $_cache_evil_attributes_regex_string = '';
 
     /**
-     * The regexes with the replacement of this instance, in the order in which they are used. One of them is the
-     * combined regex, the others can not be combined, see "_rebuildNeverAllowedRegexCache()".
+     * The regexes with the replacement of this instance, in the order in which they are used: as many as possible are
+     * combined, see "_rebuildNeverAllowedRegexCache()".
      *
      * @var string[]
      */
@@ -2609,9 +2609,8 @@ final class AntiXSS
     private function _rebuildNeverAllowedRegexCache()
     {
         // init
-        $regexCombined = [];
+        $regexCombined = [[]];
         $regexReplacements = [];
-        $regexWithGroups = [];
         $regexWithVerbs = [];
         // INFO: only the built-in rules (with the replacement of this instance) use the faster regexes, a rule
         //       that was added with the same regex and another replacement (e.g. with "$1") is used as it is
@@ -2633,10 +2632,12 @@ final class AntiXSS
                     $regexWithVerbs[] = (string) $regex;
                 } elseif (\preg_match('~\\\\[1-9gk]|\(\?(?:P|<(?![=!])|\'|\(|R|&|[+-]?\d)~', (string) $regex) !== 0) {
                     // INFO: a back reference (e.g. "\1"), a named group, a condition or a recursion depends on the
-                    //       numbers and names of all groups, so it would use a group of another regex
-                    $regexWithGroups[] = (string) $regex;
+                    //       numbers and names of all groups, so it would use a group of another regex. The order of
+                    //       the regexes is kept: the first one wins, if e.g. "foobar" and "(?<name>foo)" match.
+                    $regexCombined[] = [$regex];
+                    $regexCombined[] = [];
                 } else {
-                    $regexCombined[] = $regex;
+                    $regexCombined[\count($regexCombined) - 1][] = $regex;
                 }
 
                 continue;
@@ -2653,15 +2654,16 @@ final class AntiXSS
             $regexReplacements[$regex] = $replacement;
         }
 
-        // INFO: every regex in its own group, so that e.g. an inline option like "(?-i)" in a custom regex
-        //       does not change the following (built-in) regexes
-        $regexCombined = $regexCombined === []
-            ? []
-            : ['(?:' . \implode(')|(?:', $regexCombined) . ')'];
         $this->_cache_never_allowed_regex_replacements = $regexReplacements;
-        // INFO: the regexes with groups are used first, so that a shorter match of another regex (e.g. "foo") does not
-        //       remove a part of what they look for (e.g. "(?<name>foo)bar")
-        $this->_cache_never_allowed_regexes = \array_merge($regexWithGroups, $regexCombined, $regexWithVerbs);
+        $this->_cache_never_allowed_regexes = [];
+        foreach (\array_filter($regexCombined) as $regexes) {
+            // INFO: every regex in its own group, so that e.g. an inline option like "(?-i)" in a custom regex
+            //       does not change the following (built-in) regexes
+            $this->_cache_never_allowed_regexes[] = '(?:' . \implode(')|(?:', $regexes) . ')';
+        }
+        foreach ($regexWithVerbs as $regex) {
+            $this->_cache_never_allowed_regexes[] = $regex;
+        }
     }
 
     /**
@@ -4942,8 +4944,9 @@ final class AntiXSS
             }
 
             if ($found === true) {
+                // INFO: "(?J)" allows the same group name in more than one regex
                 $str = $this->_replace_up_to_last_closing_parenthesis(
-                    '#(?<!\p{L})(?:' . \implode('|', $this->_naughty_javascript_patterns) . ')\s*\K\(.*\)#uisU',
+                    '#(?J)(?<!\p{L})(?:' . \implode('|', $this->_naughty_javascript_patterns) . ')\s*\K\(.*\)#uisU',
                     $str
                 );
             }
@@ -5495,10 +5498,7 @@ final class AntiXSS
             return $this;
         }
 
-        $this->_never_allowed_str_afterwards = \array_diff_key(
-            $this->_never_allowed_str_afterwards,
-            $this->_findNames($this->_never_allowed_str_afterwards, $strings)
-        );
+        $this->_never_allowed_str_afterwards = \array_udiff($this->_never_allowed_str_afterwards, $strings, 'strcasecmp');
 
         return $this;
     }
@@ -5521,10 +5521,7 @@ final class AntiXSS
             return $this;
         }
 
-        $this->_never_allowed_call_strings = \array_diff_key(
-            $this->_never_allowed_call_strings,
-            $this->_findNames($this->_never_allowed_call_strings, $strings)
-        );
+        $this->_never_allowed_call_strings = \array_udiff($this->_never_allowed_call_strings, $strings, 'strcasecmp');
 
         return $this;
     }
