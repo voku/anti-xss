@@ -5369,7 +5369,7 @@ final class AntiXSS
 
         $this->_evil_html_tags = \array_diff(
             $this->_evil_html_tags,
-            \array_intersect($strings, $this->_evil_html_tags)
+            \array_uintersect($this->_evil_html_tags, $strings, 'strcasecmp')
         );
 
         return $this;
