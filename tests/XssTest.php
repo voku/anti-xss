@@ -564,6 +564,15 @@ final class XssTest extends \PHPUnit\Framework\TestCase
         static::assertTrue($antiXss->isXssFound());
     }
 
+    public function testEvilHtmlTagsCanBeRemovedWithAnyCase()
+    {
+        $antiXss = new AntiXSS();
+        $antiXss->removeEvilHtmlTags(['VIDEO']);
+
+        static::assertSame('<video>a</video>', $antiXss->xss_clean('<video>a</video>'));
+        static::assertFalse($antiXss->isXssFound());
+    }
+
     public function testSetReplacementPreservesNeverAllowedRegexMutations()
     {
         $antiXss = new AntiXSS();
