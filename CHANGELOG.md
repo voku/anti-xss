@@ -1,6 +1,6 @@
 # Changelog
 
-### 4.1.52 (unreleased)
+### 4.1.52 (2026-12-25)
 
 - security: an unquoted attribute value with an encoded space (e.g. `title=a&#32;srcdoc=...` or `title=a%20srcdoc=...`) is now quoted (`title="a%20srcdoc&#61;..."`) before the decoding, so that the rest of the value can not become a new attribute; 4.1.51 did this also in tags with a quoted attribute, older versions in other tags
 - INFO: not every way to get a new attribute is fixed, e.g. with UTF-7, with "%0c", or with a quote in the value of an unusual attribute name, please update to 4.2 if possible
