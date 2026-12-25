@@ -2630,10 +2630,10 @@ final class AntiXSS
                     // INFO: a start-of-pattern directive (e.g. "(*UCP)") is only valid at the start of a pattern, and
                     //       a backtracking verb (e.g. "(*COMMIT)") would also end the search for the other regexes
                     $regexWithVerbs[] = (string) $regex;
-                } elseif (\preg_match('~\\\\[1-9gk]|\(\?(?:P|<(?![=!])|\'|\(|R|&|[+-]?\d)~', (string) $regex) !== 0) {
-                    // INFO: a back reference (e.g. "\1"), a named group, a condition or a recursion depends on the
-                    //       numbers and names of all groups, so it would use a group of another regex. The order of
-                    //       the regexes is kept: the first one wins, if e.g. "foobar" and "(?<name>foo)" match.
+                } elseif (\preg_match('~\\\\[1-9g]|\(\?(?:P>|\(|R|&|[+-]?\d)~', (string) $regex) !== 0) {
+                    // INFO: a back reference (e.g. "\1"), a condition or a recursion depends on the numbers of all
+                    //       groups, so it would use a group of another regex. The order of the regexes is kept: the
+                    //       first one wins, if e.g. "foobar" and "(f)oo\1?" match.
                     $regexCombined[] = [$regex];
                     $regexCombined[] = [];
                 } else {
@@ -2658,8 +2658,9 @@ final class AntiXSS
         $this->_cache_never_allowed_regexes = [];
         foreach (\array_filter($regexCombined) as $regexes) {
             // INFO: every regex in its own group, so that e.g. an inline option like "(?-i)" in a custom regex
-            //       does not change the following (built-in) regexes
-            $this->_cache_never_allowed_regexes[] = '(?:' . \implode(')|(?:', $regexes) . ')';
+            //       does not change the following (built-in) regexes, and "(?J)" allows the same group name in more
+            //       than one regex
+            $this->_cache_never_allowed_regexes[] = '(?J)(?:' . \implode(')|(?:', $regexes) . ')';
         }
         foreach ($regexWithVerbs as $regex) {
             $this->_cache_never_allowed_regexes[] = $regex;

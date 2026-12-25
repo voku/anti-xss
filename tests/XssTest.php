@@ -731,7 +731,16 @@ final class XssTest extends \PHPUnit\Framework\TestCase
         static::assertSame('[removed]=1', $antiXss->xss_clean('document.location=1'));
 
         // the order is kept, so the longer match is removed
-        foreach ([['(?<name>foo)bar', 'foo'], ['foobar', '(?<name>foo)'], ['x', '(?<a>foo)bar', 'y', '(?<a>foo)', 'z']] as $regexes) {
+        foreach (
+            [
+                ['(?<name>foo)bar', 'foo'],
+                ['foobar', '(?<name>foo)'],
+                ['bar', '(?<name>foo)bar', '(?<name>foo)'],
+                ['(f)oobar\1?', 'foo'],
+                ['foobar', '(f)oo\1?'],
+                ['x', '(f)oobar\1?', 'y', '(f)oo\1?', 'z'],
+            ] as $regexes
+        ) {
             $antiXss = (new AntiXSS())->setReplacement('[removed]');
             $antiXss->addNeverAllowedRegex($regexes);
             static::assertSame(
