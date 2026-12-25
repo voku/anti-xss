@@ -5400,7 +5400,7 @@ final class AntiXSS
         $this->_cache_evil_attributes_regex_string = '';
         $this->_resetNeverAllowedOnEventsAfterwardsCache();
 
-        $removed = \array_intersect($strings, $this->_never_allowed_on_events_afterwards);
+        $removed = \array_uintersect($this->_never_allowed_on_events_afterwards, $strings, 'strcasecmp');
 
         $this->_never_allowed_on_events_afterwards = \array_diff(
             $this->_never_allowed_on_events_afterwards,

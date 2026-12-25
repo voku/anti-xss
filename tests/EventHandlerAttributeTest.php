@@ -403,6 +403,22 @@ final class EventHandlerAttributeTest extends \PHPUnit\Framework\TestCase
     /**
      * @return void
      */
+    public function testEventHandlerCanBeAllowedWithAnyCase()
+    {
+        $antiXss = new AntiXSS();
+        $antiXss->removeNeverAllowedOnEventsAfterwards(['onabort']);
+
+        static::assertSame('<x onabort=1>', $antiXss->xss_clean('<x onabort=1>'));
+        static::assertFalse($antiXss->isXssFound());
+
+        $antiXss->addNeverAllowedOnEventsAfterwards(['onabort']);
+        static::assertSame('<x >', $antiXss->xss_clean('<x onabort=1>'));
+        static::assertTrue($antiXss->isXssFound());
+    }
+
+    /**
+     * @return void
+     */
     public function testReplacementIsUsed()
     {
         list($output, $found) = self::clean(
