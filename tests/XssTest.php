@@ -605,6 +605,181 @@ final class XssTest extends \PHPUnit\Framework\TestCase
         static::assertTrue($antiXss->isXssFound());
     }
 
+    public function testNamesCanBeAddedAndRemovedWithAnyCase()
+    {
+        $antiXss = new AntiXSS();
+        $antiXss->addNeverAllowedCallStrings(['FakeScheme']);
+        $antiXss->removeNeverAllowedCallStrings(['Jar', 'fakescheme']);
+        static::assertSame('jar:foo() fakescheme:foo()', $antiXss->xss_clean('jar:foo() fakescheme:foo()'));
+
+        $antiXss = new AntiXSS();
+        $antiXss->addDoNotCloseHtmlTags(['B', 'xmp', 'i']);
+        $antiXss->removeDoNotCloseHtmlTags(['I']);
+        foreach (['a <b', 'a <B', '<XMP>a', '<xmp>a'] as $input) {
+            static::assertSame($input, $antiXss->xss_clean($input), 'testing: ' . $input);
+        }
+        static::assertSame('a &lt;i', $antiXss->xss_clean('a <i'));
+
+        $input = '<pre><code>&lt;script&gt; foo(); &lt;/script&gt;</code></pre>';
+        $antiXss = new AntiXSS();
+        static::assertNotSame($input, $antiXss->xss_clean($input));
+        $antiXss->removeNeverAllowedStrAfterwards(['&lt;SCRIPT&gt;', '&lt;/SCRIPT&gt;']);
+        static::assertSame($input, $antiXss->xss_clean($input));
+
+        $antiXss = new AntiXSS();
+        $antiXss->addNeverAllowedStrAfterwards(['[Foo]', 'Bar(1)']);
+        static::assertSame('a  ', $antiXss->xss_clean('a [foo] bar(1)'));
+        $antiXss->removeNeverAllowedStrAfterwards(['[fOO]', 'bAR(1)']);
+        static::assertSame('a [foo] bar(1)', $antiXss->xss_clean('a [foo] bar(1)'));
+
+        // the extra checks for "srcdoc" are also used for "SRCDOC"
+        $input = '`/SRCDOC&#61;x srcdoc:1alert(<script></script>';
+        $antiXss = new AntiXSS();
+        $expected = $antiXss->xss_clean($input);
+        static::assertFalse(\stripos($expected, 'srcdoc='));
+        $antiXss->removeEvilAttributes(['srcdoc'])->addEvilAttributes(['SRCDOC']);
+        static::assertSame($expected, $antiXss->xss_clean($input));
+
+        // a regex is used as it is
+        $antiXss = new AntiXSS();
+        $antiXss->addEvilAttributes(['data-[A-z]+']);
+        static::assertSame('<p >x</p>', $antiXss->xss_clean('<p data-_>x</p>'));
+        static::assertSame('<p >x</p>', $antiXss->xss_clean('<p data-_="1">x</p>'));
+    }
+
+    public function testNeverAllowedCallStringIsNoRegex()
+    {
+        $antiXss = (new AntiXSS())->setReplacement('[removed]');
+        $antiXss->addNeverAllowedCallStrings(['web+foo', 'a.b', 'c#d']);
+
+        static::assertSame('[removed]', $antiXss->xss_clean('web+foo:bar'));
+        static::assertSame('<a href="[removed]">x</a>', $antiXss->xss_clean('<a href="web+foo:bar">x</a>'));
+        static::assertSame('<a href="[removed]">x</a>', $antiXss->xss_clean('<a href="a.b:c">x</a>'));
+
+        foreach (['<b>c#d</b>', 'axb:c a.b', '<a href="webbfoo:bar">web+foo</a>'] as $input) {
+            static::assertSame($input, $antiXss->xss_clean($input), 'testing: ' . $input);
+            static::assertFalse($antiXss->isXssFound(), 'testing: ' . $input);
+        }
+    }
+
+    public function testDoNotCloseHtmlTagsUsesTheFullTagName()
+    {
+        $antiXss = new AntiXSS();
+        $antiXss->addDoNotCloseHtmlTags(['h1', 'my-tag', 'o:p']);
+
+        foreach (['a <h1', 'a <h1 class="x"', 'a <my-tag x', 'a <o:p', 'a </h1'] as $input) {
+            static::assertSame($input, $antiXss->xss_clean($input), 'testing: ' . $input);
+            static::assertFalse($antiXss->isXssFound(), 'testing: ' . $input);
+        }
+
+        foreach (['h', 'h2', 'my', 'my-tag2', 'o'] as $tag) {
+            static::assertSame('a &lt;' . $tag, $antiXss->xss_clean('a <' . $tag), 'testing: ' . $tag);
+        }
+    }
+
+    public function testNaughtyJavascriptPatternCanBeARegex()
+    {
+        $antiXss = new AntiXSS();
+        $antiXss->addNaughtyJavascriptPatterns(['\$\.ajax', 'foo\d+']);
+
+        static::assertSame('$.ajax&#40;1&#41;', $antiXss->xss_clean('$.ajax(1)'));
+        static::assertSame('foo12 &#40;1&#41;', $antiXss->xss_clean('foo12 (1)'));
+        static::assertSame('$xajax(1) foo(1)', $antiXss->xss_clean('$xajax(1) foo(1)'));
+
+        // with groups
+        $antiXss = new AntiXSS();
+        $antiXss->addNaughtyJavascriptPatterns(['bar(baz)?', '(?<name>x)y']);
+        static::assertSame('barbaz&#40;1&#41; bar &#40;2&#41;', $antiXss->xss_clean('barbaz(1) bar (2)'));
+        static::assertSame('xy&#40;a, b&#41; eval &#40;3&#41; alert&#40;4&#41;', $antiXss->xss_clean('xy(a, b) eval (3) alert(4)'));
+
+        $antiXss = new AntiXSS();
+        $antiXss->addNaughtyJavascriptPatterns(['(?<name>x)y\k<name>', '(?<name>v)w']);
+        static::assertSame('<b>x (1)</b>', $antiXss->xss_clean('<b>x (1)</b>'));
+        static::assertSame('xyx&#40;1&#41; vw&#40;2&#41; xyv(3)', $antiXss->xss_clean('xyx(1) vw(2) xyv(3)'));
+
+        foreach (['fo{2}' => 'foo(1)', '^foo' => 'foo(1)'] as $pattern => $input) {
+            $antiXss = new AntiXSS();
+            $antiXss->addNaughtyJavascriptPatterns([$pattern]);
+            static::assertSame('foo&#40;1&#41;', $antiXss->xss_clean($input), 'testing: ' . $pattern);
+        }
+    }
+
+    public function testShortNamesOfEventsAfterwards()
+    {
+        $antiXss = new AntiXSS();
+        $antiXss->addNeverAllowedOnEventsAfterwards(['on', 'x', '123abc']);
+
+        static::assertSame('<p>on</p>', $antiXss->xss_clean('<p>on</p>'));
+        static::assertSame('<p >on</p>', $antiXss->xss_clean('<p on="1">on</p>'));
+        static::assertSame('<p >on</p>', $antiXss->xss_clean('<p 123abc="1">on</p>'));
+    }
+
+    public function testNeverAllowedRegexesDoNotUseTheGroupsOfEachOther()
+    {
+        $antiXss = (new AntiXSS())->setReplacement('[removed]');
+        $antiXss->addNeverAllowedRegex(['(a)x\1', '(b)x\1', '(?<q>c)x\k<q>', '(?<q>d)x\k<q>', '(e)?f(?(1)g|h)', '(i(?1)?j)']);
+
+        foreach (['axa', 'bxb', 'cxc', 'dxd', 'efg', 'fh', 'iijj'] as $input) {
+            static::assertSame('1 [removed] 2', $antiXss->xss_clean('1 ' . $input . ' 2'), 'testing: ' . $input);
+        }
+
+        foreach (['1 bxa 2', '1 axb 2', '1 cxd 2', '1 fg 2'] as $input) {
+            static::assertSame($input, $antiXss->xss_clean($input), 'testing: ' . $input);
+        }
+
+        // the built-in regexes still work
+        static::assertSame('[removed]=1', $antiXss->xss_clean('document.location=1'));
+
+        // the order is kept, so the longer match is removed
+        foreach (
+            [
+                ['(?<name>foo)bar', 'foo'],
+                ['foobar', '(?<name>foo)'],
+                ['bar', '(?<name>foo)bar', '(?<name>foo)'],
+                ['(f)oobar\1?', 'foo'],
+                ['foobar', '(f)oo\1?'],
+                ['x', '(f)oobar\1?', 'y', '(f)oo\1?', 'z'],
+            ] as $regexes
+        ) {
+            $antiXss = (new AntiXSS())->setReplacement('[removed]');
+            $antiXss->addNeverAllowedRegex($regexes);
+            static::assertSame(
+                '1 [removed] 2 [removed] 3 [removed]=1',
+                $antiXss->xss_clean('1 foobar 2 foo 3 document.location=1'),
+                'testing: ' . \implode(' | ', $regexes)
+            );
+        }
+    }
+
+    public function testReplacementWithDollarBackslashOrDigit()
+    {
+        foreach (['[$0]', 'US$1', '\1', 'C:\\\\x', '${1}', '404'] as $replacement) {
+            $antiXss = (new AntiXSS())->setReplacement($replacement);
+            $antiXss->addNeverAllowedRegex(['(z)oo\1']);
+
+            foreach (
+                [
+                    'a javascript:x() b'               => 'a %s() b',
+                    'document.location=1'              => '%s=1',
+                    'a zooz b'                         => 'a %s b',
+                    '<a href="javascript:x()">y</a>'   => '<a href="%s">y</a>',
+                    '<a href="document.foo">y</a>'     => '<a href="%s">y</a>',
+                    '<p style="x">y</p>'               => '<p %s>y</p>',
+                    '<p title="x style=y">y</p>'       => '<p title="x %s">y</p>',
+                    '<p onclick="x()">y</p>'           => '<p %s>y</p>',
+                    'a <script>x</script> b'           => 'a %s b',
+                    'a &lt;script &gt;'                => 'a %s',
+                ] as $input => $expected
+            ) {
+                static::assertSame(
+                    \str_replace('%s', $replacement, $expected),
+                    $antiXss->xss_clean($input),
+                    'testing: ' . $replacement . ' | ' . $input
+                );
+            }
+        }
+    }
+
     public function testSetReplacementPreservesNeverAllowedRegexesFromAListAndChangedDefaults()
     {
         $antiXss = new AntiXSS();
@@ -5545,7 +5720,7 @@ nodeValue+outerHTML>/*click me', $str);
                 $this->invokeMethod(
                     $antiXss,
                     '_replace_up_to_last_closing_parenthesis',
-                    ['/(?:a|a)*b/', 'X', '<' . \str_repeat('a', 30) . 'c b) <tail']
+                    ['/(?:a|a)*b/', '<' . \str_repeat('a', 30) . 'c b) <tail']
                 )
             );
         } finally {
