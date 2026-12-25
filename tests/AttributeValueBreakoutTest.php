@@ -252,6 +252,24 @@ final class AttributeValueBreakoutTest extends \PHPUnit\Framework\TestCase
     }
 
     /**
+     * An open tag at the end of the text is no reason for a warning or a deprecation (e.g. "ord()" of an empty string).
+     */
+    public function testRepairOfAttributesInFrontOfAnOpenTag()
+    {
+        \set_error_handler(static function (int $severity, string $message): bool {
+            throw new \ErrorException($message, 0, $severity);
+        });
+
+        try {
+            foreach (['<', '</', '<p', '</p', '<p ', '<p a', '<p a=', '<p a= ', '<p a="', '<p =', '<p ="', '<p a= b=', '<p a= ='] as $end) {
+                static::assertStringStartsWith('<p lang title="a">b</p>', (new AntiXSS())->xss_clean('<p lang=document.cookie title="a">b</p>' . $end), $end);
+            }
+        } finally {
+            \restore_error_handler();
+        }
+    }
+
+    /**
      * If too many possible tags must be read, then everything that looks like an attribute without a value or without a
      * name is repaired, also in the text: the quoted value stays a value, in linear time.
      */
