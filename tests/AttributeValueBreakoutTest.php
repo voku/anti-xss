@@ -468,6 +468,98 @@ final class AttributeValueBreakoutTest extends \PHPUnit\Framework\TestCase
     }
 
     /**
+     * If too many possible tags must be read, then everything that looks like an attribute without a value or without a
+     * name is repaired, also in the text: the quoted value stays a value, in linear time.
+     */
+    public function testTooManyPossibleTagsRepairEveryAttribute()
+    {
+        // every "<b" can start a tag, and the unquoted value of each of them ends at the end of the text
+        $tags = '<p x=' . \str_repeat('<b/y=', 40000);
+        $value = '"><b data-new=1>x"';
+
+        $method = new \ReflectionMethod(AntiXSS::class, '_repair_attributes');
+        if (\PHP_VERSION_ID < 80100) {
+            $method->setAccessible(true);
+        }
+        foreach ([
+            // only the tags are repaired
+            ''    => ['a= b="c" <p lang title=' . $value . '>', 'a= b="c" <p data-removed=' . $value . '>'],
+            // too many tags: the text is repaired, too
+            $tags => ['a b="c" <p lang title=' . $value . '>', 'a b="c" <p data-removed=' . $value . '>'],
+        ] as $before => $expected) {
+            foreach (['<p lang= title=' . $value . '>', '<p =' . $value . '>'] as $i => $tag) {
+                $start = \microtime(true);
+                $output = $method->invoke(new AntiXSS(), $before . ' a= b="c" ' . $tag);
+                static::assertLessThan(5.0, \microtime(true) - $start);
+                static::assertSame($before . ' ' . $expected[$i], $output);
+            }
+        }
+
+        // names are not repaired in the first steps
+        static::assertSame($tags . '> ="a" <p lang title="b">', $method->invoke(new AntiXSS(), $tags . '> ="a" <p lang= title="b">', false));
+
+        foreach (['lang=document.cookie title=', 'document.cookie='] as $removed) {
+            $output = (new AntiXSS())->xss_clean($tags . ' <p ' . $removed . $value . '>u</p>');
+            $attributes = self::attributes($output);
+            static::assertContains('><b data-new=1>x', $attributes, $removed);
+            static::assertArrayNotHasKey('data-new', $attributes, $removed);
+            static::assertStringEndsWith($value . '>u</p>', $output);
+        }
+    }
+
+    /**
+     * The text of a kept block is not repaired.
+     */
+    public function testKeptPreAndCodeBlocksAreNotRepaired()
+    {
+        foreach (['', '<p x=' . \str_repeat('<b/y=', 40000)] as $tags) {
+            foreach (['pre', 'code'] as $name) {
+                $block = '<' . $name . '>a= b="c" ="d" <i title="e">f= g="h"</i></' . $name . '>';
+
+                $antiXss = (new AntiXSS())->setKeepPreAndCodeTagContent(true);
+                $output = $antiXss->xss_clean($block . '<p lang=document.cookie title="><b>x">u</p>' . $tags);
+                static::assertStringStartsWith($block . '<p lang title="><b>x">u</p>', $output);
+                static::assertTrue($antiXss->isXssFound());
+            }
+        }
+    }
+
+    /**
+     * A long whitespace in or behind a removed text is read once, and not again for every char of it.
+     *
+     * INFO: this needs a fresh process, because PHP caches the patterns that were compiled with the JIT
+     *
+     * @runInSeparateProcess
+     *
+     * @preserveGlobalState disabled
+     */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testLongWhitespaceNeedsLinearRuntimeWithoutPcreJit()
+    {
+        $originalJit = \ini_get('pcre.jit');
+        \ini_set('pcre.jit', '0');
+
+        try {
+            $whitespace = \str_repeat(' ', 150000);
+            foreach ([
+                '<p javascript:x' . $whitespace . 'y>u</p>'         => 'u</p>',
+                '<p javascript:x' . $whitespace . 'title="a">u</p>' => 'title="a">u</p>',
+                '<p lang=document.cookie' . $whitespace . 'y>u</p>' => 'y>u</p>',
+                '<p document.cookie=' . $whitespace . '"a">u</p>'   => '"a">u</p>',
+                '<p style=' . $whitespace . 'title="a">u</p>'       => '<p >u</p>', // the browser reads 'title="a"' as value
+            ] as $input => $end) {
+                $start = \microtime(true);
+                $output = (new AntiXSS())->xss_clean($input);
+                static::assertLessThan(5.0, \microtime(true) - $start, $end);
+                static::assertStringEndsWith($end, $output);
+            }
+        } finally {
+            \ini_set('pcre.jit', (string) $originalJit);
+        }
+    }
+
+    /**
      * Many values that must be quoted / escaped need linear runtime.
      */
     public function testManyValuesNeedLinearRuntime()
