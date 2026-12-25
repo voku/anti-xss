@@ -154,7 +154,7 @@ return [
   117 => '<div id="62">&lt;!-- IE 6-8 --&gt;
 <x \'="foo"><x foo=\'><img >
 &lt;!-- IE 6-9 --&gt;
-&lt;! \'="foo"&gt;&lt;x foo=\'&gt;&lt;img \'&gt;
+&lt;! \'data-removed="foo"&gt;&lt;x foo=\'&gt;&lt;img \'&gt;
 &lt;? \'="foo"&gt;&lt;x foo=\'&gt;&lt;img \'&gt;//["\'`--&gt;]]&gt;]&lt;/div&gt;',
   118 => '<div id="63">&lt;embed src="(63)"&gt;&lt;/embed&gt; // O10.10↓, OM10.0↓, GC6↓, FF
 <img src="(2)">

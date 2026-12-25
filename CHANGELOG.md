@@ -1,5 +1,10 @@
 # Changelog
 
+### 4.1.53 (2026-12-25)
+
+- fix: the quoted value behind a removed text is still a value: e.g. `<p javascript:x title="><b>text">` was changed to `<p "><b>text">`, so that the text of the value became html (the tags in it were still cleaned). The same is fixed for a removed value (`<p lang=document.cookie title="...">` => `<p lang title="...">`) and for a removed name (`<p document.cookie="...">` => `<p data-removed="...">`)
+- INFO: a `>` in a quoted value still ends `<a>`, `<img>`, `<audio>`, `<video>` and `<source>` tags in 4.1 (e.g. `<img src="a.png" alt="a > b">`), please update to 4.2 if possible
+
 ### 4.1.52 (2026-12-25)
 
 - security: an unquoted attribute value with an encoded space (e.g. `title=a&#32;srcdoc=...` or `title=a%20srcdoc=...`) is now quoted (`title="a%20srcdoc&#61;..."`) before the decoding, so that the rest of the value can not become a new attribute; 4.1.51 did this also in tags with a quoted attribute, older versions in other tags
