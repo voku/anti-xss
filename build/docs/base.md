@@ -32,6 +32,75 @@ accounted for roughly 84% of all security vulnerabilities documented by Symantec
 
 6) TEST THIS TOOL -> [Zed Attack Proxy (ZAP)](https://github.com/zaproxy/zaproxy)
 
+### Supported output contexts
+
+`xss_clean()` returns an HTML fragment for the **HTML body context** (between tags, e.g. `<div><?= $clean ?></div>`).
+It is not an encoder for other contexts, and its output is **not** safe there without additional, context-specific
+handling:
+
+- **Attribute values**: the output can contain quotes and (harmless) tags, so escape it for the attribute, e.g.
+  `htmlspecialchars($clean, ENT_QUOTES)` in a quoted attribute; never use it in an **unquoted** attribute.
+- **URLs** (`href`, `src`, `action`, ...): plain text like `data:text/html,...` is kept, so validate the scheme
+  (e.g. allow only `http` / `https`) instead of relying on `xss_clean()`.
+- **JavaScript** (`<script>`, event handlers, `javascript:` URLs) and **CSS** (`<style>`, `style` attributes): not
+  supported; use JSON encoding / a CSS-specific allowlist.
+
+Also in the HTML body context, `xss_clean()` removes what can run a script, but it does not repair the HTML:
+
+- **Tags are not balanced**: a tag that is not closed (e.g. a link) also applies to the rest of the page, and an end tag
+  like `</div>` can close an element of the page.
+- **A quoted value can become HTML**: if a text in front of it is removed, e.g. `<p javascript:x title="><b>text">` =>
+  `<p "><b>text">`. The tags in it are cleaned like any other HTML.
+- **`id` and `name` are kept**: check that they do not conflict with the names that the scripts of the page use
+  ("DOM clobbering").
+- In `a`, `img`, `audio`, `video` and `source` tags, attributes without quotes (e.g. `width=96`) are only kept if all
+  attributes of the tag are harmless; `id` and `name` need quotes there.
+
+See the [OWASP XSS Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html)
+for context-specific output encoding.
+
+### Event handler attributes
+
+Since 4.1.50, every attribute whose name is `on` + ASCII letters and that has a value is removed, e.g. `onclick`, but
+also events that are not on any list (like Safari's `ongesturestart`) or that browsers add in the future. The list of
+event names (`_never_allowed_on_events_afterwards`) is not needed for this anymore.
+
+Scope and limits of this rule:
+
+- Only attribute *names* are matched, with the rules of the HTML tokenizer. Text and attribute values are kept,
+  e.g. `<p title="onreading mode">`, `data-onclick="..."`, `class="onboarding"`, `on:click` (Svelte), `on-click`,
+  `on_load`, `onfoo1` (no browser executes these names). An event handler attribute without a value (`<div onfoo>`)
+  is kept, too: it does nothing.
+- The context of a `<` is not parsed: the rule is checked from *every* `<` + ASCII letter, also inside of comments,
+  `<textarea>`, `<script>` or attribute values (e.g. `<p title="<b onfoo=1>">` becomes `<p title="&lt;b >">`). This is
+  conservative on purpose: the browser can see a tag there (`<textarea><p title="</textarea><img onfoo=...>">`).
+  It is also checked from `<` + `:`, `_` or any non-ASCII char (e.g. `<é:p onfoo=1>`): the XML parser of an XHTML page
+  starts a tag there. Every non-ASCII char counts, on purpose more than the name start chars of XML (e.g. `<·p`).
+- Inputs with more than 10000 event handlers (or that exceed a linear scan budget) use a more conservative fallback,
+  that also removes `on...=` (after whitespace, `/` or a quote) in text, and if the budget is exceeded also the names
+  from `addEvilAttributes()`. If PCRE fails, the scan still runs (it does not need PCRE).
+- `removeNeverAllowedOnEventsAfterwards(['onAbort'])` still allows `onabort` (only names that are on the list).
+- The evil attributes that are plain names (`style`, `formaction`, `shadowrootmode`, ..., but not a regex from
+  `addEvilAttributes()`) are removed by the same scan and fallback, so that a `>` inside of a quoted value does not
+  hide them, e.g. `<p title=">" style="...">`. The ones from `addEvilAttributes()` (also a regex) are also removed
+  without a value (e.g. `<p download>`), the default ones do nothing without a value.
+
+### If PCRE fails
+
+If a regex can not run (e.g. `pcre.backtrack_limit` exhausted, also with `pcre.jit` disabled), `xss_clean()` fails
+closed: the original input is never returned unchecked. A step whose check failed still runs; a removal that failed
+uses a non-regex fallback, which removes the dangerous attribute or, as the one terminal fallback, neutralizes the
+string: character references are decoded, `:`, `+` and control chars are removed and everything is HTML-encoded
+again (also every remaining `&`), so the result has no tag and no URL scheme. The input is reported as XSS. The
+guarantees of the [supported output contexts](#supported-output-contexts) do not change. This is lossy on purpose, it only happens if PCRE failed. `tests/PcreFailureTest.php`
+checks this (also in separate PHP processes, without the JIT).
+- `tests/fixtures/browser-event-handlers.txt` (514 names from the specs and the WebKit, Chromium and Gecko sources,
+  generated by `build/event-handlers/extract.py`) is a test resource: every name must be removed. The browser tests
+  (`tests/browser/`) check the output in Chromium, Firefox and WebKit.
+- `tests/fixtures/sanitizer_suites/` contains the html from the tests of three other sanitizers (OWASP Java HTML
+  Sanitizer, OWASP AntiSamy and HtmlSanitizer for .NET). `tests/SanitizerSuitesTest.php` compares the output, and a
+  browser test checks that nothing of it is executed.
+
 ### Disable automatic encoding changes
 
 This package depends on `voku/portable-utf8`, which sets `default_charset` to `UTF-8` via `ini_set()` during autoloading.
@@ -151,7 +220,42 @@ composer install
 2) The tests can be executed by running this command from the root directory:
 
 ```bash
-./vendor/bin/phpunit
+XDEBUG_MODE=coverage ./vendor/bin/phpunit -c phpunit.xml
+```
+
+### Mutation testing with static analysis:
+
+CI runs [Infection](https://infection.github.io/) with PHPStan integration on the PHP 8.3 pull-request job, only for the changed lines (`--git-diff-base=origin/master --git-diff-lines`). It uses `infection.json5.dist`, which requires at least 70% MSI and 70% covered-code MSI; timed-out mutants count as escaped (`timeoutsAsEscaped`) and more than 40 of them fail the run (`maxTimeouts`), so sanitizer loops cannot silently regress.
+
+To run the same toolchain locally on PHP 8.3+:
+
+```bash
+composer config --no-plugins allow-plugins.infection/extension-installer true
+composer require --dev phpstan/phpstan:^2.1 infection/infection:^0.32.7 --no-update
+composer update
+XDEBUG_MODE=coverage ./vendor/bin/infection --configuration=infection.json5.dist --git-diff-base=origin/master --git-diff-lines
+```
+
+### Prompt for future LLM dictionary checks
+
+Use this prompt when you want an LLM to expand regression coverage around AntiXSS dictionaries without manually copying them into tests:
+
+```text
+You are working in the voku/anti-xss repository.
+
+1. Run the current PHPUnit suite first with:
+   XDEBUG_MODE=coverage ./vendor/bin/phpunit -c phpunit.xml
+2. Inspect /src/voku/helper/AntiXSS.php for dictionary-style private arrays such as:
+   - _never_allowed_on_events_afterwards
+   - _evil_attributes_regex
+   - _naughty_javascript_patterns
+   - _naughty_javascript_patterns_strict
+   - _never_allowed_str_afterwards
+3. For each dictionary that has a safe generic assertion shape, add or extend provider-based tests that iterate every current entry automatically.
+4. Prefer reflection-backed test providers over copying the source dictionaries into test files, so newly added entries are covered automatically.
+5. For each dictionary, test both the intended blocking behavior and at least one important boundary rule when relevant (for example strict vs. whitespace-separated JavaScript callbacks, or executable vs. non-executable event attribute forms).
+6. Make the smallest possible production change only if the expanded dictionary coverage exposes a real regression.
+7. Re-run PHPUnit after each small step and continue iterating across the targeted dictionaries until you find and fix at least one real regression for the task, or confirm that the remaining dictionaries are already covered.
 ```
 
 ## AntiXss methods
