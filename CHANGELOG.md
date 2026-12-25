@@ -1,17 +1,17 @@
 # Changelog
 
-### Unreleased
+### 4.2.4 (2026-12-25)
 
-- fix: "addNeverAllowedRegex()" also takes a list, e.g. `['foo123']`: a match is replaced with the replacement from "setReplacement()", also if that is set later. Before, every "0" in the text was replaced instead (#260)
-- fix: "addNeverAllowedRegex()" can change the replacement of a regex that was already added or is a default one, e.g. `['<!--' => '[comment]']`: before, the new replacement was ignored (#260). "setReplacement()" keeps it, too
-- fix: "removeNeverAllowedOnEventsAfterwards()" (#261), "removeEvilHtmlTags()" (#262) and "removeEvilAttributes()" find a name in any case, e.g. "onabort" for "onAbort" or "STYLE" for "style": before, such a call did nothing. So check your calls: if the case was different until now, the event handler, tag or attribute is allowed after the update
-- fix: "removeNeverAllowedCallStrings()", "removeNeverAllowedStrAfterwards()", "addDoNotCloseHtmlTags()" and "removeDoNotCloseHtmlTags()" find a name in any case, too, and `addEvilAttributes(['SRCDOC'])` uses the same checks as "srcdoc". So `<B` is also kept after `addDoNotCloseHtmlTags(['b'])`
-- fix: "addDoNotCloseHtmlTags()" works for names with a digit, a "-", "_" or ".", e.g. "h1" or "my-tag"
-- fix: "addNeverAllowedCallStrings()" works for names like "web+foo": before, the string was used as a regex, so that "web+foo:" was never found
-- fix: "addNaughtyJavascriptPatterns()" works for a regex, e.g. `['\$\.ajax']` for "$.ajax(...)", also if it has groups: before, "eval(1)" lost its "1" then
-- fix: more than one regex with a back reference (e.g. "\1") or a named group can be used in "addNeverAllowedRegex()": before, such a regex was never found or everything was encoded
-- fix: "setReplacement()" works for strings like "US$1", "\0" or "404": before, a part of the removed string was inserted again or the char in front of it was lost
-- fix: no PHP warnings for names with less than three chars in "addNeverAllowedOnEventsAfterwards()"
+- fix: "addNeverAllowedRegex()" also takes a list, e.g. `['foo123']`: a match is replaced with the replacement from "setReplacement()", also if that is set later. Before, every "0" in the text was replaced instead (#260, #265)
+- fix: "addNeverAllowedRegex()" can change the replacement of a regex that was already added or is a default one, e.g. `['<!--' => '[comment]']`: before, the new replacement was ignored (#260). "setReplacement()" keeps it, too (#264)
+- fix: "removeNeverAllowedOnEventsAfterwards()" (#261), "removeEvilHtmlTags()" (#262) and "removeEvilAttributes()" (#264) find a name in any case, e.g. "onabort" for "onAbort" or "STYLE" for "style": before, such a call did nothing. So check your calls: if the case was different until now, the event handler, tag or attribute is allowed after the update
+- fix: "removeNeverAllowedCallStrings()", "removeNeverAllowedStrAfterwards()", "addDoNotCloseHtmlTags()" and "removeDoNotCloseHtmlTags()" find a name in any case, too, and `addEvilAttributes(['SRCDOC'])` uses the same checks as "srcdoc". So `<B` is also kept after `addDoNotCloseHtmlTags(['b'])` (#266)
+- fix: "addDoNotCloseHtmlTags()" works for names with a digit, a "-", "_" or ".", e.g. "h1" or "my-tag" (#266)
+- fix: "addNeverAllowedCallStrings()" works for names like "web+foo": before, the string was used as a regex, so that "web+foo:" was never found (#266)
+- fix: "addNaughtyJavascriptPatterns()" works for a regex, e.g. `['\$\.ajax']` for "$.ajax(...)", also if it has groups: before, "eval(1)" lost its "1" then (#266)
+- fix: more than one regex with a back reference (e.g. "\1") or a named group can be used in "addNeverAllowedRegex()": before, such a regex was never found or everything was encoded (#266)
+- fix: "setReplacement()" works for strings like "US$1", "\0" or "404": before, a part of the removed string was inserted again or the char in front of it was lost (#266)
+- fix: no PHP warnings for names with less than three chars in "addNeverAllowedOnEventsAfterwards()" (#266)
 
 ### 4.2.3 (2026-12-24)
 
