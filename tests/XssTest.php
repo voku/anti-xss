@@ -647,6 +647,12 @@ final class XssTest extends \PHPUnit\Framework\TestCase
         $antiXss->setReplacement('[new]');
         static::assertSame('a foo123 b', $antiXss->xss_clean('a foo123 b'));
         static::assertFalse($antiXss->isXssFound());
+
+        // also if the replacement was the same as the one of the default rule in between
+        $antiXss->addNeverAllowedRegex(['<!--']);
+        $antiXss->setReplacement('&lt;!--');
+        $antiXss->setReplacement('[new]');
+        static::assertSame('a [new] b', $antiXss->xss_clean('a <!-- b'));
     }
 
     public function testSetReplacementPreservesNeverAllowedRegexMutations()

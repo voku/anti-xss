@@ -5557,19 +5557,17 @@ final class AntiXSS
 
         $this->_replacement = (string) $string;
 
+        // INFO: a regex with another replacement than "$this->_replacement" is matched ungreedy, so with the old
+        //       replacement e.g. "secret=.+" would only remove the first char of the value
+        foreach (\array_intersect_key($this->_never_allowed_regex, $this->_never_allowed_regex_without_replacement) as $regex => $replacement) {
+            $customNeverAllowedRegex[$regex] = $this->_replacement;
+        }
+
         $this->_initNeverAllowedStr();
         $this->_initNeverAllowedRegex();
 
         if ($removedNeverAllowedRegex !== []) {
             $this->_never_allowed_regex = \array_diff_key($this->_never_allowed_regex, $removedNeverAllowedRegex);
-        }
-
-        // INFO: a regex with another replacement than "$this->_replacement" is matched ungreedy, so with the old
-        //       replacement e.g. "secret=.+" would only remove the first char of the value
-        foreach ($customNeverAllowedRegex as $regex => $replacement) {
-            if (isset($this->_never_allowed_regex_without_replacement[$regex])) {
-                $customNeverAllowedRegex[$regex] = $this->_replacement;
-            }
         }
 
         if ($customNeverAllowedRegex !== []) {
