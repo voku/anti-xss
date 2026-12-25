@@ -80,10 +80,12 @@ final class AntiXSS
      *       whole value, e.g. '<p javascript:x title=">...">' => '<p ">...">': the quote is no quote for the browser
      *       anymore, so the ">" of the value ends the tag and the rest of the text becomes html.
      *
+     *       The browser reads a "=" as first char and a quote as any other char as part of the name.
+     *
      *       The lookbehind is for the runtime: whitespace is only read from its first char on, not again for every char.
      * </p>
      */
-    private const NEXT_QUOTED_ATTRIBUTE_REGEX = '(?<![\t\n\f\r ])[\t\n\f\r ]++(?:=?+[^\t\n\f\r "\'>=]++[\t\n\f\r ]*+)?+=[\t\n\f\r ]*+["\']';
+    private const NEXT_QUOTED_ATTRIBUTE_REGEX = '(?<![\t\n\f\r ])[\t\n\f\r ]++(?:=?+[^\t\n\f\r "\'>=][^\t\n\f\r >=]*+[\t\n\f\r ]*+)?+=[\t\n\f\r ]*+["\']';
 
     /**
      * The "=" between a name and its quoted value, e.g. '="', or the same behind a "/", e.g. '/title="' (see
@@ -1512,6 +1514,7 @@ final class AntiXSS
      * Repair attributes whose whole value or whole name was removed. Otherwise the opening quote of the next value is no
      * quote for the browser anymore, so that a ">" in this value ends the tag and the rest of the text becomes html:
      * - '<p lang= title=">...">' => '<p lang title=">...">'       (the value of "lang" would be 'title="')
+     * - '<p lang= =a=">...">'    => '<p lang a=">...">'           (the "=" is part of the name "=a")
      * - '<p =">...">'            => '<p data-removed=">...">'     (the name of the attribute would be '="')
      *
      * <p>
@@ -1530,6 +1533,7 @@ final class AntiXSS
     private function _repair_attributes($str, $repairNames = true)
     {
         $noValue = '=(?=' . self::NEXT_QUOTED_ATTRIBUTE_REGEX . ')';
+        $noValueAndName = '=([\t\n\f\r ]++)=(?=[^\t\n\f\r "\'>=][^\t\n\f\r >=]*+[\t\n\f\r ]*+=[\t\n\f\r ]*+["\'])';
         $noName = $repairNames ? '(?<=[\t\n\f\r \/"\'])=(?=[\t\n\f\r ]*+["\'])' : '(*FAIL)';
         if (
             \strpos($str, '<') === false
@@ -1553,7 +1557,13 @@ final class AntiXSS
             // INFO: the browser also reads the attributes of an end tag, e.g. '</p title=">">'
             $pos = $lt + 1;
             $nameStart = \substr($str, $pos, 1) === '/' ? $pos + 1 : $pos;
-            if ($pos < $tagNameEnd || \preg_match('/\G[a-z:_\x80-\xFF]/i', $str, $matches, 0, $nameStart) !== 1) {
+            if ($pos < $tagNameEnd) {
+                continue;
+            }
+
+            // INFO: a letter, ":", "_" or a non-ASCII char; checked without a regex, because a regex can fail
+            $nameStartChar = (string) \substr($str, $nameStart, 1);
+            if (\strspn($nameStartChar, ':_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ') === 0 && \ord($nameStartChar) < 0x80) {
                 continue;
             }
 
@@ -1562,7 +1572,7 @@ final class AntiXSS
             while ($i < $length) {
                 // too many scanned bytes: repair everything that looks like such an attribute, also in the text
                 if ($budget < 0) {
-                    return \preg_replace(['/' . $noValue . '/', '/' . $noName . '/'], ['', 'data-removed='], $str)
+                    return \preg_replace(['/' . $noValueAndName . '/', '/' . $noValue . '/', '/' . $noName . '/'], ['$1', '', 'data-removed='], $str)
                            ?? $this->_failClosedNeutralize($str);
                 }
 
@@ -1600,6 +1610,11 @@ final class AntiXSS
                     $i = $closingQuote === false ? $length : $closingQuote + 1;
                 } elseif ($i > $equalsSign + 1 && $this->_is_quoted_attribute($str, $i)) {
                     $repairs[$equalsSign] = '';
+
+                    // otherwise the "=" at the start of the next name would be read as the removed one
+                    if ($str[$i] === '=' && \strcspn($str, $whitespace . '"\'>=', $i + 1, 1) === 1) {
+                        $repairs[$i] = '';
+                    }
                 } else {
                     $i += \strcspn($str, $whitespace . '>', $i);
                 }
@@ -1640,14 +1655,14 @@ final class AntiXSS
     {
         $whitespace = " \t\n\f\r";
 
-        // the name (its first char can be a "=")
+        // the name (its first char can be a "=", the other chars can be quotes)
         $nameStart = $offset + \strspn($str, '=', $offset, 1);
-        $nameLength = \strcspn($str, $whitespace . '"\'>=', $nameStart);
+        $hasName = \strcspn($str, $whitespace . '"\'>=', $nameStart, 1) === 1;
 
         // INFO: without a name the "=" is already the one in front of the value
         $equalsSign = $offset;
-        if ($nameLength > 0) {
-            $equalsSign = $nameStart + $nameLength;
+        if ($hasName) {
+            $equalsSign = $nameStart + \strcspn($str, $whitespace . '>=', $nameStart);
             $equalsSign += \strspn($str, $whitespace, $equalsSign);
         }
 

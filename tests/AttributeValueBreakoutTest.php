@@ -468,6 +468,119 @@ final class AttributeValueBreakoutTest extends \PHPUnit\Framework\TestCase
     }
 
     /**
+     * The browser reads almost every char as a part of a name, so these names must also be found behind a removed text.
+     */
+    public function testRemovedTextKeepsTheNextQuotedValueOfAnUnusualName()
+    {
+        $texts = ['javascript:x', 'document.cookie', '.innerHTML', '&lt;script&gt;', 'style=', 'onclick=x', 'xlink:href=x', '</script'];
+        $names = ['=title', '=ti=tle', 'ti\'tle', 'ti"tle', 't`x', 'é', '=é', 'a<b', 'a&b', '@x', 'x.y', '{x}', '[x]', 'x:y', '1', '-'];
+
+        $count = 0;
+        foreach ($texts as $text) {
+            foreach (['', 'lang=', 'lang= ', 'lang=a,', 'lang="a" '] as $prefix) {
+                foreach ($names as $name) {
+                    foreach ([' ', "\n\t", ' id=1 '] as $whitespace) {
+                        foreach (['"', '\''] as $quote) {
+                            $value = $quote . '><b data-new=1>x' . $quote;
+                            $input = '<p ' . $prefix . $text . $whitespace . $name . '=' . $value . '>u</p>';
+                            if (!\in_array('><b data-new=1>x', self::attributes($input), true)) {
+                                continue;
+                            }
+
+                            $output = (new AntiXSS())->xss_clean($input);
+                            static::assertContains('><b data-new=1>x', self::attributes($output), $input . ' => ' . $output);
+                            static::assertStringEndsWith($value . '>u</p>', $output, $input);
+                            ++$count;
+                        }
+                    }
+                }
+            }
+        }
+        static::assertGreaterThan(2000, $count);
+    }
+
+    public function testRepairOfAttributes()
+    {
+        $method = new \ReflectionMethod(AntiXSS::class, '_repair_attributes');
+        if (\PHP_VERSION_ID < 80100) {
+            $method->setAccessible(true);
+        }
+
+        foreach ([
+            // without a value
+            '<p a= b="c">'                       => '<p a b="c">',
+            "<p a\t=\n b\f=\r 'c'>"              => "<p a\t\n b\f=\r 'c'>",
+            '<p a= b= c="d" e= f=\'g\'>'         => '<p a= b= c="d" e f=\'g\'>',
+            '<p a= =b="c">'                      => '<p a b="c">',
+            '<p a= b\'c"d="e">'                  => '<p a b\'c"d="e">',
+            '<p a= b="">'                        => '<p a b="">',
+            '<p a= = "b">'                       => '<p a data-removed= "b">',
+            '<p id=1 a= b="c">'                  => '<p id=1 a b="c">',
+            '<p id a= b="c">'                    => '<p id a b="c">',
+            '<p id="1"a= b="c">'                 => '<p id="1"a b="c">',
+            '<p id=""a= b="c">'                  => '<p id=""a b="c">',
+            '<p/a= b="c">'                       => '<p/a b="c">',
+            '<p / /a= b="c">'                    => '<p / /a b="c">',
+            // without a name
+            '<p ="a">'                           => '<p data-removed="a">',
+            "<p = \n'a'>"                        => "<p data-removed= \n'a'>",
+            '<p ="">'                            => '<p data-removed="">',
+            '<p /="a">'                          => '<p /data-removed="a">',
+            '<p id="1"="a">'                     => '<p id="1"data-removed="a">',
+            '<p ="a"=\'b\' c= d="e" ="f">'       => '<p data-removed="a"data-removed=\'b\' c d="e" data-removed="f">',
+            '<p a= ="b">'                        => '<p a data-removed="b">',
+            // tags
+            '<P A= B="c">'                       => '<P A B="c">',
+            '</p a= b="c">'                      => '</p a b="c">',
+            '</P a= b="c">'                      => '</P a b="c">',
+            '<x-y a= b="c">'                     => '<x-y a b="c">',
+            '<_ a= b="c"><: a= b="c">'           => '<_ a b="c"><: a b="c">',
+            '<é a= b="c">'                       => '<é a b="c">',
+            '<b<p a= b="c">'                     => '<b<p a b="c">',
+            '<i>a</i><p a= b="c">d<p ="e">'      => '<i>a</i><p a b="c">d<p data-removed="e">',
+            '<p a="<b c= d=\'e\'" f= g="h">'     => '<p a="<b c d=\'e\'" f g="h">',
+            '<p a= b="c'                         => '<p a b="c',
+            // text
+            'a= b="c" ="d"'                      => 'a= b="c" ="d"',
+            '<p>a= b="c" ="d"</p>'               => '<p>a= b="c" ="d"</p>',
+            '<p a=b>c= d="e" ="f"'               => '<p a=b>c= d="e" ="f"',
+            '<p a=>c= d="e"'                     => '<p a=>c= d="e"',
+            '<1 a= b="c">'                       => '<1 a= b="c">',
+            '< p a= b="c">'                      => '< p a= b="c">',
+            '</ p a= b="c">'                     => '</ p a= b="c">',
+            '<//p a= b="c">'                     => '<//p a= b="c">',
+            '<! a= b="c">'                       => '<! a= b="c">',
+            '<'                                  => '<',
+            'a= b="c" <'                         => 'a= b="c" <',
+            'a= b="c" </'                        => 'a= b="c" </',
+            'a= b="c" <p a ='                    => 'a= b="c" <p a =',
+            // values
+            '<p a="b= c=" d="e">'                => '<p a="b= c=" d="e">',
+            '<p a=\'b= c="d" ="e"\' f= g="h">'   => '<p a=\'b= c="d" ="e"\' f g="h">',
+            '<p a=b= c="d">'                     => '<p a=b= c="d">',
+            '<p a=b/c= d="e">'                   => '<p a=b/c= d="e">',
+            '<p a=b="c" d="e">'                  => '<p a=b="c" d="e">',
+            '<p a= b c="d">'                     => '<p a= b c="d">',
+            '<p a= ==b="c">'                     => '<p a= ==b="c">',
+            '<p a= b=c d="e">'                   => '<p a= b=c d="e">',
+            // INFO: "='a" could also be a name, but not if the name in front of the "=" was removed
+            '<p =\'a="b"\'>'                     => '<p data-removed=\'a="b"\'>',
+            '<p =\'a\'="b">'                     => '<p data-removed=\'a\'data-removed="b">',
+        ] as $input => $expected) {
+            static::assertSame($expected, $method->invoke(new AntiXSS(), $input), $input);
+
+            // ... also if something else must be repaired
+            if (\substr($input, -1) === '>') {
+                static::assertSame($expected . '<i a b="c">', $method->invoke(new AntiXSS(), $input . '<i a= b="c">'), $input);
+            }
+        }
+
+        // text is also not changed between many tags
+        $html = \str_repeat('<p title="a" lang=b id>a= b="c" ="d"</p>', 2000);
+        static::assertSame($html . '<i a b="c">', $method->invoke(new AntiXSS(), $html . '<i a= b="c">'));
+    }
+
+    /**
      * If too many possible tags must be read, then everything that looks like an attribute without a value or without a
      * name is repaired, also in the text: the quoted value stays a value, in linear time.
      */
@@ -494,6 +607,9 @@ final class AttributeValueBreakoutTest extends \PHPUnit\Framework\TestCase
                 static::assertSame($before . ' ' . $expected[$i], $output);
             }
         }
+
+        // the next name can start with a "="
+        static::assertSame($tags . '> <p lang a=' . $value . '>', $method->invoke(new AntiXSS(), $tags . '> <p lang= =a=' . $value . '>'));
 
         // names are not repaired in the first steps
         static::assertSame($tags . '> ="a" <p lang title="b">', $method->invoke(new AntiXSS(), $tags . '> ="a" <p lang= title="b">', false));
