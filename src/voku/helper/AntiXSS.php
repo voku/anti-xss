@@ -72,6 +72,24 @@ final class AntiXSS
     private const ENCODED_COLON_REGEX = '(?::|&colon;|&\#0*+58(?:;|(?![0-9]))|&\#x0*+3a(?:;|(?![0-9a-f])))';
 
     /**
+     * The start of the next attribute with a quoted value, e.g. ' title="' (or ' ="', if the name was already removed).
+     *
+     * <p>
+     * <br />
+     * INFO: A rule that removes an unquoted text must stop here. Otherwise the name and the "=" are removed, but not the
+     *       whole value, e.g. '<p javascript:x title=">...">' => '<p ">...">': the quote is no quote for the browser
+     *       anymore, so the ">" of the value ends the tag and the rest of the text becomes html.
+     * </p>
+     */
+    private const NEXT_QUOTED_ATTRIBUTE_REGEX = '[\t\n\f\r ]++(?:=?+[^\t\n\f\r "\'>=]++[\t\n\f\r ]*+)?+=[\t\n\f\r ]*+["\']';
+
+    /**
+     * The "=" between a name and its quoted value, e.g. '="', or the same behind a "/", e.g. '/title="' (see
+     * "NEXT_QUOTED_ATTRIBUTE_REGEX").
+     */
+    private const QUOTED_VALUE_REGEX = '(?:\/[^\t\n\f\r "\'>\/=]++|(?<![\t\n\f\r ]))[\t\n\f\r ]*+=[\t\n\f\r ]*+["\']';
+
+    /**
      * The name (key) of the "never allowed"-rule for "data:...base64,", as in older versions.
      */
     private const NEVER_ALLOWED_REGEX_DATA_BASE64 = "([\"'])?d[\t\n\r]*+a[\t\n\r]*+t[\t\n\r]*+a\\s*:\\s*(?!image\\s*+\\/\\s*+(?!s[\t\n\r]*+v[\t\n\r]*+g))[^\1]*?base64[^\1]*?,[^\1]*?\1?";
@@ -1354,7 +1372,7 @@ final class AntiXSS
      */
     private function _do($str)
     {
-        $str = (string) $str;
+        $strInput = $str = (string) $str;
         if (
             !$str
             ||
@@ -1423,6 +1441,11 @@ final class AntiXSS
         // remove the 4-byte chars again (if needed), e.g. "&#128512;" was decoded above
         $str = $this->_strip_4byte_chars($str);
 
+        // the removed invisible characters can be the whole value of an attribute, too
+        if ($str !== $strInput) {
+            $str = $this->_repair_attributes($str, false);
+        }
+
         // backup the string (for later comparison)
         $str_backup = $str;
         
@@ -1446,6 +1469,9 @@ final class AntiXSS
     
             // remove strings that are never allowed
             $str = $this->_do_callback_outside_of_pre_and_code_tags($str, [$this, '_do_never_allowed']);
+            if ($str !== $str_backup || $this->_xss_found === true) {
+                $str = $this->_repair_attributes($str, false);
+            }
     
             // remove all event handler attributes ("on" + any name), also unknown / future events, and the evil
             // attributes (e.g. "style") of every possible start tag
@@ -1467,6 +1493,9 @@ final class AntiXSS
             //
             // -> This adds a bit of extra precaution in case something got through the above filters.
             $str = $this->_do_callback_outside_of_pre_and_code_tags($str, [$this, '_do_never_allowed_afterwards']);
+            if ($str !== $str_backup || $this->_xss_found === true) {
+                $str = $this->_repair_attributes($str);
+            }
         } while ($str_backup_loop !== $str);
 
         // check for xss
@@ -1475,6 +1504,110 @@ final class AntiXSS
         }
         
         return $str;
+    }
+
+    /**
+     * Repair attributes whose whole value or whole name was removed. Otherwise the opening quote of the next value is no
+     * quote for the browser anymore, so that a ">" in this value ends the tag and the rest of the text becomes html:
+     * - '<p lang= title=">...">' => '<p lang title=">...">'       (the value of "lang" would be 'title="')
+     * - '<p =">...">'            => '<p data-removed=">...">'     (the name of the attribute would be '="')
+     *
+     * <p>
+     * <br />
+     * INFO: The attributes are read like in "_remove_event_handler_attributes()": like the HTML tokenizer does it, from
+     *       every "<" that can start a tag, because it is not known here which of them does (e.g. in a comment or in a
+     *       quoted value it is only text). So no quote, "<", ">" or whitespace is added or removed: wherever this is
+     *       only text, it can not change where a value or a tag ends.
+     * </p>
+     *
+     * @param string $str
+     * @param bool   $repairNames <p>false: only repair attributes without a value.</p>
+     *
+     * @return string
+     */
+    private function _repair_attributes($str, $repairNames = true)
+    {
+        $noValue = '=(?=' . self::NEXT_QUOTED_ATTRIBUTE_REGEX . ')';
+        $noName = $repairNames ? '(?<=[\t\n\f\r \/"\'])=(?=[\t\n\f\r ]*+["\'])' : '(*FAIL)';
+        if (
+            \strpos($str, '<') === false
+            ||
+            \preg_match('/' . $noValue . '|' . $noName . '/', $str) === 0
+        ) {
+            return $str;
+        }
+
+        $length = \strlen($str);
+        $whitespace = " \t\n\f\r";
+        $budget = 8 * $length + 4096;
+        $visited = \str_repeat("\0", $length);
+
+        /** @var array<int, string> $repairs offset of a "=" => its replacement */
+        $repairs = [];
+
+        $tagNameEnd = -1;
+        $pos = 0;
+        while (($lt = \strpos($str, '<', $pos)) !== false) {
+            // INFO: the browser also reads the attributes of an end tag, e.g. '</p title=">">'
+            $pos = $lt + 1;
+            $nameStart = \substr($str, $pos, 1) === '/' ? $pos + 1 : $pos;
+            if ($pos < $tagNameEnd || \preg_match('/\G[a-z:_\x80-\xFF]/i', $str, $matches, 0, $nameStart) !== 1) {
+                continue;
+            }
+
+            $i = $tagNameEnd = $nameStart + \strcspn($str, $whitespace . '/>', $nameStart);
+            $budget -= $i - $pos;
+            while ($i < $length) {
+                // too many scanned bytes: repair everything that looks like such an attribute, also in the text
+                if ($budget < 0) {
+                    return \preg_replace(['/' . $noValue . '/', '/' . $noName . '/'], ['', 'data-removed='], $str)
+                           ?? $this->_failClosedNeutralize($str);
+                }
+
+                $start = $i;
+                $i += \strspn($str, $whitespace . '/', $i);
+                if ($i >= $length || $str[$i] === '>' || $visited[$i] !== "\0") {
+                    break;
+                }
+                $visited[$i] = "\1";
+
+                if ($repairNames && $str[$i] === '=' && \preg_match('/\G=[\t\n\f\r ]*+["\']/', $str, $matches, 0, $i) === 1) {
+                    $repairs[$i] = 'data-removed=';
+                } else {
+                    // the name (its first char can be a "=")
+                    $i += 1 + \strcspn($str, $whitespace . '/>=', $i + 1);
+                    $i += \strspn($str, $whitespace, $i);
+                    if ($i >= $length || $str[$i] !== '=') {
+                        $budget -= $i - $start + 1;
+
+                        continue;
+                    }
+                }
+
+                // the value
+                $equalsSign = $i;
+                $i += 1 + \strspn($str, $whitespace, $i + 1);
+                if ($i < $length && ($str[$i] === '"' || $str[$i] === '\'')) {
+                    $closingQuote = \strpos($str, $str[$i], $i + 1);
+                    $i = $closingQuote === false ? $length : $closingQuote + 1;
+                } elseif (\preg_match('/\G' . $noValue . '/', $str, $matches, 0, $equalsSign) === 1) {
+                    $repairs[$equalsSign] = '';
+                } else {
+                    $i += \strcspn($str, $whitespace . '>', $i);
+                }
+                $budget -= $i - $start + 1;
+            }
+        }
+
+        \ksort($repairs);
+        $result = '';
+        $offset = 0;
+        foreach ($repairs as $equalsSign => $replacement) {
+            $result .= \substr($str, $offset, $equalsSign - $offset) . $replacement;
+            $offset = $equalsSign + 1;
+        }
+
+        return $result . \substr($str, $offset);
     }
 
     /**
@@ -1720,10 +1853,19 @@ final class AntiXSS
             // only words behind the ":" up to the end of the string are also text
             $keepWords = \preg_match('#' . $scriptUrl . '(?!' . $title . ')#iu', $str) === 0 ? '(?!\s[\p{L}\p{N}\s]*$)' : '';
 
-            $tmp = \preg_replace(
-                '#(?:' . $keep . ')(*SKIP)(*FAIL)|([^\p{L}]|^)' . $call . $keepWords . '(?:.*?([/\\\;()\'">]|$))'
+            // INFO: the group "2" is a quoted value whose name (or a part of it) is removed: whitespace in the removed text
+            //       is still needed in front of it, otherwise it becomes a part of an unquoted value, e.g.
+            //       '<p lang=javascript :x=">...">' => '<p lang= =">...">' (see also "_repair_attributes()")
+            $replacement = $this->_replacement;
+            $tmp = \preg_replace_callback(
+                '#(?:' . $keep . ')(*SKIP)(*FAIL)|([^\p{L}]|^)' . $call . $keepWords
+                . '(?:.*?(?:(?=' . self::NEXT_QUOTED_ATTRIBUTE_REGEX . ')|(?=(' . self::QUOTED_VALUE_REGEX . '))|([/\\\;()\'">]|$)))'
                 . '(?(DEFINE)(?<call>(?:' . \implode('|', $replaceNeverAllowedCall) . ')' . $colon . '))#ius',
-                '$1' . $this->_replacement . '$2',
+                static function ($matches) use ($replacement) {
+                    $isValue = ($matches[2] ?? '') !== '' && \preg_match('/[\t\n\f\r ]/', \substr($matches[0], \strlen($matches[1]))) === 1;
+
+                    return $matches[1] . $replacement . ($isValue ? ' ' : '') . ($matches[3] ?? '');
+                },
                 $str
             );
             $str = $tmp ?? $this->_failClosedNeutralize($str);
@@ -3544,8 +3686,8 @@ final class AntiXSS
                     //   (?:%3)?                                  for "<%3Cx:script>": the junk stops at the "%3C",
                     //                                            the "C" is the first letter of the prefix "Cx:"
                     //   (?:\p{L}(?:(?!¼)[\p{L}\p{N}_.-])*+:)?    optional namespace prefix, e.g. "x:" in "<x:script>"
-                    //   (?:script[^\p{L}@]+)                     "script" + at least one non-letter ("<scripts>" is
-                    //                                            no match)
+                    //   (?:script(?:(?=...)|[^\p{L}@]+))         "script" + at least one non-letter ("<scripts>" is
+                    //                                            no match), see also "NEXT_QUOTED_ATTRIBUTE_REGEX"
                     //   .*(?:%3E|¾|>)?                           see "Flag U" below
                     //
                     // INFO: Flag "U" (ungreedy) turns "+", "*" and "?" lazy (but not the possessive "*+"), so the
@@ -3571,7 +3713,7 @@ final class AntiXSS
                     //          are lost -> XSS bypass. Without "(*SKIP)" the regex finds the same matches, it's only
                     //          slower (quadratic for "<____...<____..."), so compare both versions in a fuzz test.
                     $strTmp = \preg_replace(
-                        '#(?:%3C|¼|<)(?:(?!%3C)[^\p{L}@])*+(*SKIP)(?:%3)?(?:\p{L}(?:(?!¼)[\p{L}\p{N}_.-])*+:)?(?:script[^\p{L}@]+).*(?:%3E|¾|>)?#iUus',
+                        '#(?:%3C|¼|<)(?:(?!%3C)[^\p{L}@])*+(*SKIP)(?:%3)?(?:\p{L}(?:(?!¼)[\p{L}\p{N}_.-])*+:)?(?:script(?:(?=' . self::NEXT_QUOTED_ATTRIBUTE_REGEX . '|' . self::QUOTED_VALUE_REGEX . ')|[^\p{L}@]+)).*(?:%3E|¾|>)?#iUus',
                         $this->_replacement,
                         $str
                     );
@@ -3932,7 +4074,7 @@ final class AntiXSS
         $replacement = $this->_replacement;
 
         $tmp = \preg_replace_callback(
-            '#(?<=^|[\t\n\f\r /"\'])srcdoc(?:[\t\n\f\r ]++srcdoc)*+[\t\n\f\r ]*+(=[\t\n\f\r ]*+(?:"[^"]*+"?|\'[^\']*+\'?|[^\t\n\f\r >]*+))?+#i',
+            '#(?<=^|[\t\n\f\r /"\'])srcdoc(?:[\t\n\f\r ]++srcdoc)*+[\t\n\f\r ]*+(=(?:(?=' . self::NEXT_QUOTED_ATTRIBUTE_REGEX . ')|[\t\n\f\r ]*+(?:"[^"]*+"?|\'[^\']*+\'?|[^\t\n\f\r >]*+)))?+#i',
             static function ($matches) use ($replacement) {
                 return isset($matches[1]) ? $replacement : $matches[0];
             },
@@ -4137,7 +4279,11 @@ final class AntiXSS
             //
             // INFO: a quoted value is checked on its own, otherwise a name in it (e.g. 'title="a style=b"') is removed
             //       with the closing quote, and the next quoted value of the tag is then outside of the quotes
-            $regexInTag = '(?<!\p{L})(?:' . $this->_cache_evil_attributes_regex_string . ')(?:\s*+=\s*+[^\s>]*+)++';
+            //
+            // INFO: the next attribute with a quoted value is no value, see "NEXT_QUOTED_ATTRIBUTE_REGEX"
+            $next = self::NEXT_QUOTED_ATTRIBUTE_REGEX;
+            $regexInTag = '(?<!\p{L})(?:' . $this->_cache_evil_attributes_regex_string . ')'
+                . '\s*+=(?:(?=' . $next . ')|\s*+[^\s>]*+(?:(?!' . $next . ')\s*+=(?!' . $next . ')\s*+[^\s>]*+)*+)';
             $regexInValue = '/' . $regexInTag . '/ius';
             $regexInTag = '/=\s*+(?:"[^"]*+"|\'[^\']*+\')|(?<=..)' . $regexInTag . '/ius';
             $replacement = $this->_replacement;

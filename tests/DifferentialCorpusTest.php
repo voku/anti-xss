@@ -32,6 +32,9 @@ use voku\helper\AntiXSS;
  * Updated after 4.2.2 (1 of 2000 results changed, reviewed): harmless attributes without quotes are kept in links and
  * images, e.g. "href= href=x" (the value of the attribute is "href=x" for the browser).
  *
+ * Updated after 4.2.3 (1 of 2000 results changed, reviewed): the "=" in front of a quoted value is kept, if the name in
+ * front of it is removed.
+ *
  * Regenerate the fixture (only for intended changes): ANTI_XSS_UPDATE_CORPUS=1 php vendor/bin/phpunit tests/DifferentialCorpusTest.php
  *
  * @internal
