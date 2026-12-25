@@ -59,9 +59,11 @@ final class AntiXSS
      * INFO: A rule that removes an unquoted text must stop here. Otherwise the name and the "=" are removed, but not the
      *       whole value, e.g. '<p javascript:x title=">...">' => '<p ">...">': the quote is no quote for the browser
      *       anymore, so the ">" of the value ends the tag and the rest of the text becomes html.
+     *
+     *       The lookbehind is for the runtime: whitespace is only read from its first char on, not again for every char.
      * </p>
      */
-    private const NEXT_QUOTED_ATTRIBUTE_REGEX = '[\t\n\f\r ]++(?:=?+[^\t\n\f\r "\'>=]++[\t\n\f\r ]*+)?+=[\t\n\f\r ]*+["\']';
+    private const NEXT_QUOTED_ATTRIBUTE_REGEX = '(?<![\t\n\f\r ])[\t\n\f\r ]++(?:=?+[^\t\n\f\r "\'>=]++[\t\n\f\r ]*+)?+=[\t\n\f\r ]*+["\']';
 
     /**
      * The "=" between a name and its quoted value, e.g. '="', or the same behind a "/", e.g. '/title="' (see
@@ -1268,7 +1270,7 @@ final class AntiXSS
 
         // the removed invisible characters can be the whole value of an attribute, too
         if ($str !== $strInput) {
-            $str = $this->_repair_attributes($str, false);
+            $str = $this->_do_callback_outside_of_pre_and_code_tags($str, [$this, '_repair_attributes_without_value']);
         }
 
         // backup the string (for later comparison)
@@ -1291,7 +1293,7 @@ final class AntiXSS
             // remove strings that are never allowed
             $str = $this->_do_callback_outside_of_pre_and_code_tags($str, [$this, '_do_never_allowed']);
             if ($str !== $str_backup || $this->_xss_found === true) {
-                $str = $this->_repair_attributes($str, false);
+                $str = $this->_do_callback_outside_of_pre_and_code_tags($str, [$this, '_repair_attributes_without_value']);
             }
     
             // remove all event handler attributes ("on" + any name), also unknown / future events, and the evil
@@ -1312,7 +1314,7 @@ final class AntiXSS
             // -> This adds a bit of extra precaution in case something got through the above filters.
             $str = $this->_do_callback_outside_of_pre_and_code_tags($str, [$this, '_do_never_allowed_afterwards']);
             if ($str !== $str_backup || $this->_xss_found === true) {
-                $str = $this->_repair_attributes($str);
+                $str = $this->_do_callback_outside_of_pre_and_code_tags($str, [$this, '_repair_attributes']);
             }
         } while ($str_backup_loop !== $str);
 
@@ -1389,7 +1391,13 @@ final class AntiXSS
                 }
                 $visited[$i] = "\1";
 
-                if ($repairNames && $str[$i] === '=' && \preg_match('/\G=[\t\n\f\r ]*+["\']/', $str, $matches, 0, $i) === 1) {
+                if (
+                    $repairNames
+                    &&
+                    $str[$i] === '='
+                    &&
+                    \strspn($str, '"\'', $i + 1 + \strspn($str, $whitespace, $i + 1), 1) === 1
+                ) {
                     $repairs[$i] = 'data-removed=';
                 } else {
                     // the name (its first char can be a "=")
@@ -1408,7 +1416,7 @@ final class AntiXSS
                 if ($i < $length && ($str[$i] === '"' || $str[$i] === '\'')) {
                     $closingQuote = \strpos($str, $str[$i], $i + 1);
                     $i = $closingQuote === false ? $length : $closingQuote + 1;
-                } elseif (\preg_match('/\G' . $noValue . '/', $str, $matches, 0, $equalsSign) === 1) {
+                } elseif ($i > $equalsSign + 1 && $this->_is_quoted_attribute($str, $i)) {
                     $repairs[$equalsSign] = '';
                 } else {
                     $i += \strcspn($str, $whitespace . '>', $i);
@@ -1426,6 +1434,44 @@ final class AntiXSS
         }
 
         return $result . \substr($str, $offset);
+    }
+
+    /**
+     * @param string $str
+     *
+     * @return string
+     */
+    private function _repair_attributes_without_value($str)
+    {
+        return $this->_repair_attributes($str, false);
+    }
+
+    /**
+     * Check if an attribute with a quoted value starts here, like "NEXT_QUOTED_ATTRIBUTE_REGEX" without the whitespace.
+     *
+     * @param string $str
+     * @param int    $offset
+     *
+     * @return bool
+     */
+    private function _is_quoted_attribute($str, $offset)
+    {
+        $whitespace = " \t\n\f\r";
+
+        // the name (its first char can be a "=")
+        $nameStart = $offset + \strspn($str, '=', $offset, 1);
+        $nameLength = \strcspn($str, $whitespace . '"\'>=', $nameStart);
+
+        // INFO: without a name the "=" is already the one in front of the value
+        $equalsSign = $offset;
+        if ($nameLength > 0) {
+            $equalsSign = $nameStart + $nameLength;
+            $equalsSign += \strspn($str, $whitespace, $equalsSign);
+        }
+
+        return \substr($str, $equalsSign, 1) === '='
+               &&
+               \strspn($str, '"\'', $equalsSign + 1 + \strspn($str, $whitespace, $equalsSign + 1), 1) === 1;
     }
 
     /**
