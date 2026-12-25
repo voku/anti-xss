@@ -177,6 +177,13 @@ final class AntiXSS
     private $_never_allowed_regex = [];
 
     /**
+     * The regexes (as keys) that were added without their own replacement, see "addNeverAllowedRegex()".
+     *
+     * @var array<int|string, true>
+     */
+    private $_never_allowed_regex_without_replacement = [];
+
+    /**
      * List of html tags that will not close automatically.
      *
      * @var string[]
@@ -5080,8 +5087,10 @@ final class AntiXSS
         foreach ($strings as $key => $value) {
             if (\is_int($key)) {
                 $neverAllowedRegex[(string) $value] = $this->_replacement;
+                $this->_never_allowed_regex_without_replacement[(string) $value] = true;
             } else {
                 $neverAllowedRegex[$key] = $value;
+                unset($this->_never_allowed_regex_without_replacement[$key]);
             }
         }
 
@@ -5553,6 +5562,14 @@ final class AntiXSS
 
         if ($removedNeverAllowedRegex !== []) {
             $this->_never_allowed_regex = \array_diff_key($this->_never_allowed_regex, $removedNeverAllowedRegex);
+        }
+
+        // INFO: a regex with another replacement than "$this->_replacement" is matched ungreedy, so with the old
+        //       replacement e.g. "secret=.+" would only remove the first char of the value
+        foreach ($customNeverAllowedRegex as $regex => $replacement) {
+            if (isset($this->_never_allowed_regex_without_replacement[$regex])) {
+                $customNeverAllowedRegex[$regex] = $this->_replacement;
+            }
         }
 
         if ($customNeverAllowedRegex !== []) {

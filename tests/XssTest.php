@@ -613,7 +613,7 @@ final class XssTest extends \PHPUnit\Framework\TestCase
         $antiXss->addNeverAllowedRegex(['<!--' => '[comment]']);
         $antiXss->setReplacement('[new]');
 
-        static::assertSame('[old] 0', $antiXss->xss_clean('123 0'));
+        static::assertSame('[new] 0', $antiXss->xss_clean('123 0'));
         static::assertTrue($antiXss->isXssFound());
 
         static::assertSame('a [comment] b', $antiXss->xss_clean('a <!-- b'));
@@ -622,6 +622,31 @@ final class XssTest extends \PHPUnit\Framework\TestCase
         // the other default rules use the new replacement
         static::assertSame('[new]', $antiXss->xss_clean('document.location'));
         static::assertTrue($antiXss->isXssFound());
+    }
+
+    public function testSetReplacementIsUsedForNeverAllowedRegexesFromAList()
+    {
+        $antiXss = new AntiXSS();
+        $antiXss->addNeverAllowedRegex(['secret=.+', 'foo\w+', 'bar\w+']);
+        $antiXss->addNeverAllowedRegex(['bar\w+' => '[bar]']);
+        static::assertSame('a ', $antiXss->xss_clean('a secret=abcdef'));
+
+        foreach (['[new]', '', '[other]'] as $replacement) {
+            $antiXss->setReplacement($replacement);
+
+            // the whole match is replaced, not only its first chars
+            static::assertSame('a ' . $replacement, $antiXss->xss_clean('a secret=abcdef'));
+            static::assertSame('a ' . $replacement . ' b', $antiXss->xss_clean('a foo123 b'));
+            static::assertTrue($antiXss->isXssFound());
+
+            // an own replacement is kept
+            static::assertSame('a [bar]', $antiXss->xss_clean('a bar1'));
+        }
+
+        $antiXss->removeNeverAllowedRegex(['foo\w+']);
+        $antiXss->setReplacement('[new]');
+        static::assertSame('a foo123 b', $antiXss->xss_clean('a foo123 b'));
+        static::assertFalse($antiXss->isXssFound());
     }
 
     public function testSetReplacementPreservesNeverAllowedRegexMutations()
