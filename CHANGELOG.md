@@ -1,5 +1,11 @@
 # Changelog
 
+### Unreleased
+
+- fix: "addNeverAllowedRegex()" also takes a list, e.g. `['foo123']`: such a regex is replaced with the replacement that is set at this time. Before, every "0" in the text was replaced instead (#260)
+- fix: "addNeverAllowedRegex()" can change the replacement of a regex that was already added or is a default one, e.g. `['<!--' => '[comment]']`: before, the new replacement was ignored (#260). "setReplacement()" keeps it, too
+- fix: "removeNeverAllowedOnEventsAfterwards()" (#261), "removeEvilHtmlTags()" (#262) and "removeEvilAttributes()" find a name in any case, e.g. "onabort" for "onAbort" or "STYLE" for "style": before, such a call did nothing. So check your calls: if the case was different until now, the event handler, tag or attribute is allowed after the update
+
 ### 4.2.3 (2026-12-24)
 
 - fix: harmless attributes without quotes or without a value are kept in "a", "img", "audio", "video" and "source" tags (e.g. `<img src=a.png width=96>` or `<a href="/a.pdf" download>`): before, only the quoted attributes were kept and the input was reported as XSS. All attributes of the tag have to be harmless, and "id" and "name" still need quotes

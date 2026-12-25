@@ -564,6 +564,66 @@ final class XssTest extends \PHPUnit\Framework\TestCase
         static::assertTrue($antiXss->isXssFound());
     }
 
+    public function testEvilHtmlTagsCanBeRemovedWithAnyCase()
+    {
+        $antiXss = new AntiXSS();
+        $antiXss->removeEvilHtmlTags(['VIDEO']);
+
+        static::assertSame('<video>a</video>', $antiXss->xss_clean('<video>a</video>'));
+        static::assertFalse($antiXss->isXssFound());
+    }
+
+    public function testEvilHtmlTagRegexesAreRemovedWithTheSameCaseOnly()
+    {
+        $antiXss = new AntiXSS();
+        $antiXss->addEvilHtmlTags(['foo\d', 'foo\D']);
+        $antiXss->removeEvilHtmlTags(['foo\d']);
+
+        static::assertSame('<foo1>', $antiXss->xss_clean('<foo1>'));
+        static::assertFalse($antiXss->isXssFound());
+
+        static::assertSame('&lt;fooX&gt;', $antiXss->xss_clean('<fooX>'));
+        static::assertTrue($antiXss->isXssFound());
+    }
+
+    public function testEvilAttributesCanBeRemovedWithAnyCase()
+    {
+        $antiXss = new AntiXSS();
+        $antiXss->addEvilAttributes(['Download', 'data-\d+', 'data-\D+']);
+
+        static::assertSame('<p >a</p>', $antiXss->xss_clean('<p style="color:red">a</p>'));
+        static::assertSame('<p >a</p>', $antiXss->xss_clean('<p download>a</p>'));
+
+        $antiXss->removeEvilAttributes(['STYLE', 'fscommand', 'download', 'data-\d+']);
+
+        foreach (['<p style="color:red">a</p>', '<p FSCommand="a">a</p>', '<p download>a</p>', '<p data-1="a">a</p>'] as $html) {
+            static::assertSame($html, $antiXss->xss_clean($html));
+            static::assertFalse($antiXss->isXssFound());
+        }
+
+        static::assertSame('<p >a</p>', $antiXss->xss_clean('<p data-x="a">a</p>'));
+        static::assertTrue($antiXss->isXssFound());
+    }
+
+    public function testSetReplacementPreservesNeverAllowedRegexesFromAListAndChangedDefaults()
+    {
+        $antiXss = new AntiXSS();
+        $antiXss->setReplacement('[old]');
+        $antiXss->addNeverAllowedRegex(['123']);
+        $antiXss->addNeverAllowedRegex(['<!--' => '[comment]']);
+        $antiXss->setReplacement('[new]');
+
+        static::assertSame('[old] 0', $antiXss->xss_clean('123 0'));
+        static::assertTrue($antiXss->isXssFound());
+
+        static::assertSame('a [comment] b', $antiXss->xss_clean('a <!-- b'));
+        static::assertTrue($antiXss->isXssFound());
+
+        // the other default rules use the new replacement
+        static::assertSame('[new]', $antiXss->xss_clean('document.location'));
+        static::assertTrue($antiXss->isXssFound());
+    }
+
     public function testSetReplacementPreservesNeverAllowedRegexMutations()
     {
         $antiXss = new AntiXSS();
