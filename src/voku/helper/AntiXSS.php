@@ -589,6 +589,13 @@ final class AntiXSS
     private $_nested_clean_depth = 0;
 
     /**
+     * The values that "_quote_values_with_encoded_whitespace()" has quoted (value => true).
+     *
+     * @var array<string, bool>
+     */
+    private $_added_quoted_values = [];
+
+    /**
      * @var string
      */
     private $_cache_evil_attributes_regex_string = '';
@@ -770,6 +777,76 @@ final class AntiXSS
     }
 
     /**
+     * Quote unquoted values of html-tags that contain (encoded) whitespace. The browser does not end a value there,
+     * but after the decoding it would end, so that e.g. "title=a%20srcdoc=x" or
+     * "title=a&#32;srcdoc=x" gets a new attribute.
+     *
+     * @param string $str
+     *
+     * @return string|null <p>null, if PCRE failed.</p>
+     */
+    private function _quote_values_with_encoded_whitespace($str)
+    {
+        // one attribute like the HTML tokenizer reads it: the name, and maybe a quoted or (captured) unquoted value
+        $attribute = '[^\t\n\f\r />][^\t\n\f\r />=]*+(?:[\t\n\f\r ]*+=[\t\n\f\r ]*+(?:"[^"]*+"?|\'[^\']*+\'?|([^\t\n\f\r >"\'][^\t\n\f\r >]*+))?+)?+';
+        $failed = false;
+        $quoteValue = function ($matches) {
+            // INFO: nothing to decode, and only printable ASCII chars
+            if (!isset($matches[1]) || \preg_match('/[^!-~]|[&%\\\\]/', $matches[1]) === 0) {
+                return $matches[0];
+            }
+
+            // INFO: decode it like the next steps do, so that every spelling is found, e.g. "%20", "&#32;",
+            //       "&amp;#32;" or "&ensp;". The pattern matches control chars, the space and the UTF-8 bytes of the
+            //       Unicode spaces (e.g. a no-break space becomes a normal space later).
+            $value = $this->_entity_decode($this->_rawurldecode($matches[1]));
+            if (\preg_match('/[\x00-\x20]|\xC2[\x85\xA0]|\xE1(?:\x9A\x80|\xA0\x8E)|\xE2(?:\x80[\x80-\x8F\xA8-\xAF]|\x81[\x9F\xA0])|\xE3\x80\x80|\xEF\xBB\xBF/', $matches[1] . $value) === 0) {
+                return $matches[0];
+            }
+
+            $start = \substr($matches[0], 0, -\strlen($matches[1]));
+
+            // INFO: does the value look like it contains a blocked attribute, e.g. "a&#32;formaction=x" ?
+            $blocked = \preg_match('/(?:' . \implode('|', \array_merge($this->_evil_attributes_regex, $this->_never_allowed_on_events_afterwards)) . ')\s*=/i', $matches[1] . ' ' . $value) !== 0;
+
+            // INFO: "_decode_entity()" only keeps a quoted value as it is, if its attribute name ends with one of these
+            //       chars. Otherwise it is decoded again, so a quote in it would end the new quotes, and the removal of
+            //       a blocked attribute would take the closing quote with it: then the value is not quoted.
+            if (
+                \preg_match('/[\p{L}\d_\-\[\]][\t\n\f\r ]*+=[\t\n\f\r ]*+$/u', $start) !== 1
+                &&
+                ($blocked || \strpos($matches[1] . $value, '"') !== false)
+            ) {
+                return $matches[0];
+            }
+
+            // INFO: report it, so that the quoted copy is returned: else the blocked attribute would be removed from
+            //       the unquoted value of the original, which can leave e.g. "title=" in front of the next attribute
+            if ($blocked) {
+                $this->_xss_found = true;
+            }
+
+            // INFO: the browser reads the same value, but the next steps do not see a new attribute or tag in it
+            $quoted = \str_replace(['"', '=', '<'], ['&quot;', '&#61;', '&lt;'], $matches[1]);
+            $this->_added_quoted_values[$quoted] = true;
+
+            return $start . '"' . $quoted . '"';
+        };
+        $quoteTag = static function ($tag) use ($attribute, $quoteValue, &$failed) {
+            // INFO: the tag name is skipped
+            $result = \preg_replace_callback('#^</?+[^\t\n\f\r />]++(*SKIP)(*FAIL)|' . $attribute . '#', $quoteValue, $tag[0]);
+            $failed = $failed || $result === null;
+
+            return $result ?? $tag[0];
+        };
+
+        // INFO: every tag as a whole, so that a "<" in a quoted value does not start a new one
+        $result = \preg_replace_callback('#</?+[a-z][^\t\n\f\r />]*+(?:[\t\n\f\r /]++|' . $attribute . ')*+#i', $quoteTag, $str);
+
+        return $failed ? null : $result;
+    }
+
+    /**
      * HTML-Entity decode callback.
      *
      * @param string[] $match
@@ -850,6 +927,12 @@ final class AntiXSS
                             $urlPartClean = \str_replace(['&lt;', '&gt;'], [self::VOKU_ANTI_XSS_LT, self::VOKU_ANTI_XSS_GT], $urlPartClean);
                             $urlPartClean = $this->_rawurldecode($urlPartClean);
                             $urlPartClean = \str_replace([self::VOKU_ANTI_XSS_LT, self::VOKU_ANTI_XSS_GT], ['&lt;', '&gt;'], $urlPartClean);
+
+                            // INFO: the value was decoded again, so escape these chars again, if we added the quotes
+                            if (isset($this->_added_quoted_values[$attr])) {
+                                $urlPartClean = \str_replace(['"', '=', '<', '>'], ['&quot;', '&#61;', '&lt;', '&gt;'], $urlPartClean);
+                                $this->_added_quoted_values[$urlPartClean] = true;
+                            }
 
                             $str = \str_ireplace($attr, $urlPartClean, $str);
                         }
@@ -947,6 +1030,28 @@ final class AntiXSS
      * @return string
      */
     private function _decode_string($str)
+    {
+        // INFO: a nested clean gets the content of an already quoted value, which new quotes would end
+        if ($this->_nested_clean_depth === 0 && \strpos($str, '=') !== false) {
+            $strQuoted = $this->_quote_values_with_encoded_whitespace($str);
+            if ($strQuoted === null) {
+                return $this->_failClosedNeutralize($str);
+            }
+
+            $str = $strQuoted;
+        }
+
+        return $this->_decode_html_tags($str);
+    }
+
+    /**
+     * Decode the html-tags of the string, or the whole string if there is no html-tag.
+     *
+     * @param string $str
+     *
+     * @return string
+     */
+    private function _decode_html_tags($str)
     {
         if (\strpos($str, '<') !== false) {
             $result = '';
@@ -4097,6 +4202,7 @@ final class AntiXSS
     {
         // reset
         $this->_xss_found = null;
+        $this->_added_quoted_values = [];
 
         // check for an array of strings
         if (\is_array($str)) {

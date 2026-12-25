@@ -854,7 +854,7 @@ org/xss.swf" AllowScriptAccess="always"&gt;&lt;/EMBED&gt;',
       " ="alert&#40;\'XSS\'&#41;"
       <div>lall</div>',
             '<script>+-+-1-+-+alert(1)</script>'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           => '',
-            '<body/onload=&lt;!--&gt;&#10alert(1)>'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        => "&lt;body/\nalert&#40;1&#41;&gt;",
+            '<body/onload=&lt;!--&gt;&#10alert(1)>'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        => '&lt;body/&gt;',
             '<a aa aaa aaaa aaaaa aaaaaa aaaaaaa aaaaaaaa  aaaaaaaaa aaaaaaaaaa  href=j&#97v&#97script&#x3A;&#97lert(1)>ClickMe'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           => '<a >ClickMe',
             '<--`<img/src=` onerror=alert(1)> --!>'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        => '&lt;--`&lt;img/&gt; --!&gt;',
             '<script/src=&#100&#97&#116&#97:text/&#x6a&#x61&#x76&#x61&#x73&#x63&#x72&#x69&#x000070&#x074,&#x0061;&#x06c;&#x0065;&#x00000099;&#x00074;(1)></script> ​'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      => '  ',
@@ -880,7 +880,7 @@ org/xss.swf" AllowScriptAccess="always"&gt;&lt;/EMBED&gt;',
             "<IMG SRC=\"jav&#x09;ascript:alert('XSS');\">"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 => '<IMG SRC="(\'XSS\');">',
             "<IMG SRC=\"jav&#x09;ascript:alert&rpar;'XSS'&rpar;;\">"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       => '<IMG SRC=")\'XSS\');">',
             "<IMG SRC=\"jav&#x0A;ascript:alert('XSS');\">"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 => '<IMG SRC="(\'XSS\');">',
-            '<test lall=&amp;amp;#039;jav&#x0A;ascript:alert(\\&amp;amp;#039;XSS\\&amp;amp;#039;);&amp;amp;#039;>'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         => "<test lall='(\'XSS\');'>",
+            '<test lall=&amp;amp;#039;jav&#x0A;ascript:alert(\\&amp;amp;#039;XSS\\&amp;amp;#039;);&amp;amp;#039;>'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         => "<test lall=\"'(\'XSS\');'\">",
             "<IMG SRC\n=\n\"\nj\na\nv\n&#x0A;a\ns\nc\nr\ni\np\nt\n:\na\nl\ne\nr\nt\n(\n'\nX\nS\nS\n'\n)\n;\">"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             => "<IMG SRC\n=\n\"\n(\n'\nX\nS\nS\n'\n)\n;\">",
             "<IMG SRC=java�script:alert('XSS')>"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           => '<IMG >',
             "<DIV STYLE=\"background-image:\\0075\\0072\\006C\\0028'\\006a\\0061\\0076\\0061\\0073\\0063\\0072\\0069\\0070\\0074\\003a\\0061\\006c\\0065\\0072\\0074\\0028\\0027\\0058\\0053\\0053\\0027\\0029'\\0029\">"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  => '<DIV >',
@@ -950,7 +950,7 @@ org/xss.swf" AllowScriptAccess="always"&gt;&lt;/EMBED&gt;',
             '<script>(()=>{return this})().alert(1)</script>'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              => '',
             '<script>new function(){new.target.constructor(\'alert(1)\')();}</script>'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     => '',
             '<script>Reflect.construct(function(){new.target.constructor(\'alert(1)\')()},[])</script>'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    => '',
-            '<link/rel=prefetch&#10import href=data:q;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg>'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          => "&lt;link/rel=prefetch\nimport href=PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg&gt;",
+            '<link/rel=prefetch&#10import href=data:q;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg>'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          => "&lt;link/rel=\"prefetch\nimport\" href=PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg&gt;",
             '<link rel="import" href="data:x,<script>alert(1)</script>'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    => '&lt;link rel="import" href="data:x,',
             '<script>Array.from`1${alert}3${window}2`</script>'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            => '',
             '<script>!{x(){alert(1)}}.x()</script>'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        => '',
@@ -3348,5 +3348,105 @@ nodeValue+outerHTML>/*click me', $str);
         $antiXss = new AntiXSS();
 
         return [$antiXss->xss_clean($input), $antiXss->isXssFound()];
+    }
+
+    public function testEncodedSpaceDoesNotEndAnUnquotedValue()
+    {
+        // a browser reads e.g. "a&#32;zz" as one unquoted value, after the decoding it was "a" and the attribute "zz"
+        foreach (['&#32;', '&#032;', '&#x20;', '&#9;', '&#x09;', '&#10;', '&#12;', '&Tab;', '&NewLine;', '&nbsp;', '&#160;', '&#xa0;', '%20', '%09', '%0A', '%2520', '&amp;#32;', '&#38;#32;', '%26%2332%3B', '%u0020', '\\u0020', '&ensp;', '&#x3000;'] as $space) {
+            foreach (['', ' id="x"', ' alt=">"'] as $quoted) {
+                $input = '<p' . $quoted . ' title=a' . $space . 'zz onclick=1>t</p>';
+                $antiXss = new AntiXSS();
+                static::assertSame('<p' . $quoted . ' title="a' . $space . 'zz" >t</p>', $antiXss->xss_clean($input), $input);
+                static::assertTrue($antiXss->isXssFound(), $input);
+            }
+        }
+
+        foreach ([
+            // several values, and a quote in the value stays a part of it
+            '<p a=x&#32;y&#32;z b=&#9;w onclick=1>t</p>'     => '<p a="x&#32;y&#32;z" b="&#9;w" >t</p>',
+            '<p title=a&#32;&quot;&#32;zz onclick=1>t</p>'  => '<p title="a&#32;&quot;&#32;zz" >t</p>',
+            '<div src=a&#39;x=1&#32;zz onclick=1>t</div>'   => '<div src="a&#39;x&#61;1&#32;zz" >t</div>',
+            // a "<" or a quote in the value does not start a new tag or a quoted value
+            '<p alt=a"x="y><b title=a&#32;zz onclick=1>'     => '<p alt=a"x="y><b title="a&#32;zz" >',
+        ] as $input => $expected) {
+            $antiXss = new AntiXSS();
+            static::assertSame($expected, $antiXss->xss_clean($input), $input);
+        }
+
+        // a "<" in the value can not start a tag, after the decoding
+        static::assertSame(
+            '<p title="&lt;x zz" >t</p>',
+            (new AntiXSS())->xss_clean('<p title=<x&#32;zz onclick=1>t</p>')
+        );
+
+        // no quotes are added inside a quoted value (they would end it), also if it looks like a tag
+        static::assertSame(
+            '<p data-a="a&lt;x=1 zz=1">t</p>',
+            (new AntiXSS())->xss_clean('<p data-a="a<x=1&#32;zz=1">t</p>')
+        );
+
+        // a quote in the value could end the added quotes later, so in these cases no quotes are added
+        foreach (['(x)=x%20a"zz', '+=x&#32;a&quot;zz', '(x)=x&#32;formaction=y'] as $attribute) {
+            $output = (new AntiXSS())->xss_clean('<p ' . $attribute . ' onclick=1>t</p>');
+            static::assertFalse(\strpos($output, '="x'), $output);
+        }
+        // ... but with a usual attribute name the quote stays a part of the value
+        static::assertSame(
+            '<p title="x%20a&quot;zz" >t</p>',
+            (new AntiXSS())->xss_clean('<p title=x%20a"zz onclick=1>t</p>')
+        );
+
+        // nothing to remove: the input is not changed
+        $antiXss = new AntiXSS();
+        static::assertSame('<p title=a&#32;zz>t</p>', $antiXss->xss_clean('<p title=a&#32;zz>t</p>'));
+        static::assertFalse($antiXss->isXssFound());
+
+        // "srcdoc" can not be added to an allowed "iframe" anymore
+        static::assertSame(
+            '<iframe width="300" title="a&#32;srcdoc&#61;x" >',
+            (new AntiXSS())->removeEvilHtmlTags(['iframe'])->xss_clean('<iframe width="300" title=a&#32;srcdoc=x onclick=1>')
+        );
+    }
+
+    public function testBlockedAttributeInAValueWithAnEncodedSpaceDoesNotOpenIt()
+    {
+        // the removal of the blocked attribute must not take the closing quote with it (the title would become markup)
+        $title = ' title="><b>bold">u</div>';
+        foreach (['formaction', 'style', 'form', 'FSCommand', 'xlink:href', 'seekSegmentTime'] as $name) {
+            foreach (['a&#32;', 'a%20', 'a&nbsp;', ''] as $start) {
+                $value = $start . $name . '&#61;x&#32;b';
+                $input = '<div data-x=' . \str_replace('&#61;', '=', $value) . $title;
+                $antiXss = new AntiXSS();
+                static::assertSame('<div data-x="' . $value . '"' . $title, $antiXss->xss_clean($input), $input);
+                static::assertTrue($antiXss->isXssFound(), $input);
+            }
+        }
+
+        // ... also if the url check finds something else in the value and writes it back decoded
+        $output = (new AntiXSS())->xss_clean('<div data-x=a&#32;style=x:expression(1)' . $title);
+        static::assertSame('<div data-x="a style&#61;x:1)"' . $title, $output);
+    }
+
+    public function testEncodedSpaceWithPcreFailureIsNeutralized()
+    {
+        $originalJit = (string) \ini_get('pcre.jit');
+        $originalBacktrackLimit = (string) \ini_get('pcre.backtrack_limit');
+
+        $antiXss = new AntiXSS();
+        $method = new \ReflectionMethod($antiXss, '_decode_string');
+        $method->setAccessible(true);
+        try {
+            \ini_set('pcre.jit', '0');
+            \ini_set('pcre.backtrack_limit', '1');
+
+            $output = $method->invoke($antiXss, '<p title=a&#32;zz>t</p>');
+        } finally {
+            \ini_set('pcre.jit', $originalJit);
+            \ini_set('pcre.backtrack_limit', $originalBacktrackLimit);
+        }
+
+        static::assertTrue($antiXss->isXssFound());
+        static::assertFalse(\strpos($output, '<'));
     }
 }
