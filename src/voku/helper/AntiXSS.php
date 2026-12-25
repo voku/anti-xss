@@ -749,17 +749,12 @@ final class AntiXSS
     private $_cache_evil_attributes_regex_string = '';
 
     /**
-     * @var string
-     */
-    private $_cache_never_allowed_regex_string = '';
-
-    /**
-     * Regexes with a start-of-pattern directive (e.g. "(*UCP)") or a backtracking verb (e.g. "(*COMMIT)"), they can
-     * not be combined.
+     * The regexes with the replacement of this instance, in the order in which they are used. One of them is the
+     * combined regex, the others can not be combined, see "_rebuildNeverAllowedRegexCache()".
      *
      * @var string[]
      */
-    private $_cache_never_allowed_regex_standalone = [];
+    private $_cache_never_allowed_regexes = [];
 
     /**
      * @var string
@@ -1747,16 +1742,7 @@ final class AntiXSS
             $str = $tmp ?? $this->_failClosedNeutralize($str);
         }
 
-        if ($this->_cache_never_allowed_regex_string) {
-            $tmp = \preg_replace(
-                '#' . $this->_cache_never_allowed_regex_string . '#ius',
-                $this->_replacement_quoted,
-                $str
-            );
-            $str = $tmp ?? $this->_failClosedNeutralize($str);
-        }
-
-        foreach ($this->_cache_never_allowed_regex_standalone as $regex) {
+        foreach ($this->_cache_never_allowed_regexes as $regex) {
             $tmp = \preg_replace(
                 '#' . $regex . '#ius',
                 $this->_replacement_quoted,
@@ -2625,8 +2611,8 @@ final class AntiXSS
         // init
         $regexCombined = [];
         $regexReplacements = [];
-
-        $regexStandalone = [];
+        $regexWithGroups = [];
+        $regexWithVerbs = [];
         // INFO: only the built-in rules (with the replacement of this instance) use the faster regexes, a rule
         //       that was added with the same regex and another replacement (e.g. with "$1") is used as it is
         $neverAllowedRegex = [];
@@ -2641,21 +2627,17 @@ final class AntiXSS
 
         foreach ($neverAllowedRegex as [$regex, $replacement]) {
             if ($replacement === $this->_replacement) {
-                // INFO: a start-of-pattern directive (e.g. "(*UCP)") is only valid at the start of a pattern, and a
-                //       backtracking verb (e.g. "(*COMMIT)") would also end the search for the other regexes; a back
-                //       reference (e.g. "\1"), a named group, a condition or a recursion depends on the numbers and
-                //       names of all groups, so it would use a group of another regex
-                if (
-                    \strpos((string) $regex, '(*') !== false
-                    ||
-                    \preg_match('~\\\\[1-9gk]|\(\?(?:P|<(?![=!])|\'|\(|R|&|[+-]?\d)~', (string) $regex) !== 0
-                ) {
-                    $regexStandalone[] = (string) $regex;
-
-                    continue;
+                if (\strpos((string) $regex, '(*') !== false) {
+                    // INFO: a start-of-pattern directive (e.g. "(*UCP)") is only valid at the start of a pattern, and
+                    //       a backtracking verb (e.g. "(*COMMIT)") would also end the search for the other regexes
+                    $regexWithVerbs[] = (string) $regex;
+                } elseif (\preg_match('~\\\\[1-9gk]|\(\?(?:P|<(?![=!])|\'|\(|R|&|[+-]?\d)~', (string) $regex) !== 0) {
+                    // INFO: a back reference (e.g. "\1"), a named group, a condition or a recursion depends on the
+                    //       numbers and names of all groups, so it would use a group of another regex
+                    $regexWithGroups[] = (string) $regex;
+                } else {
+                    $regexCombined[] = $regex;
                 }
-
-                $regexCombined[] = $regex;
 
                 continue;
             }
@@ -2673,11 +2655,13 @@ final class AntiXSS
 
         // INFO: every regex in its own group, so that e.g. an inline option like "(?-i)" in a custom regex
         //       does not change the following (built-in) regexes
-        $this->_cache_never_allowed_regex_string = $regexCombined === []
-            ? ''
-            : '(?:' . \implode(')|(?:', $regexCombined) . ')';
+        $regexCombined = $regexCombined === []
+            ? []
+            : ['(?:' . \implode(')|(?:', $regexCombined) . ')'];
         $this->_cache_never_allowed_regex_replacements = $regexReplacements;
-        $this->_cache_never_allowed_regex_standalone = $regexStandalone;
+        // INFO: the regexes with groups are used first, so that a shorter match of another regex (e.g. "foo") does not
+        //       remove a part of what they look for (e.g. "(?<name>foo)bar")
+        $this->_cache_never_allowed_regexes = \array_merge($regexWithGroups, $regexCombined, $regexWithVerbs);
     }
 
     /**
@@ -4950,7 +4934,7 @@ final class AntiXSS
             $found = false;
             foreach ($this->_naughty_javascript_patterns as $pattern) {
                 // INFO: a regex from "addNaughtyJavascriptPatterns()" (e.g. "\$\.ajax") can not be found like this
-                if (\strpos($str, $pattern) !== false || \strpbrk($pattern, '\\[(|?*+') !== false) {
+                if (\strpos($str, $pattern) !== false || \strpbrk($pattern, '\\[(|?*+{^') !== false) {
                     $found = true;
 
                     break;
@@ -4959,8 +4943,7 @@ final class AntiXSS
 
             if ($found === true) {
                 $str = $this->_replace_up_to_last_closing_parenthesis(
-                    '#(?<!\p{L})(' . \implode('|', $this->_naughty_javascript_patterns) . ')(\s*)\((.*)\)#uisU',
-                    '\\1\\2&#40;\\3&#41;',
+                    '#(?<!\p{L})(?:' . \implode('|', $this->_naughty_javascript_patterns) . ')\s*\K\(.*\)#uisU',
                     $str
                 );
             }
@@ -4978,8 +4961,7 @@ final class AntiXSS
 
             if ($found === true) {
                 $str = $this->_replace_up_to_last_closing_parenthesis(
-                    '#(?<!\p{L})(' . \implode('|', $this->_naughty_javascript_patterns_strict) . ')\((.*)\)#uisU',
-                    '\\1&#40;\\2&#41;',
+                    '#(?<!\p{L})(?:' . \implode('|', $this->_naughty_javascript_patterns_strict) . ')\K\(.*\)#uisU',
                     $str
                 );
             }
@@ -4989,8 +4971,8 @@ final class AntiXSS
     }
 
     /**
-     * "preg_replace()" for a regex whose matches end with a ")": only the part of the string up to its last ")" is
-     * searched, the rest is appended unchanged.
+     * Encode the parentheses around every match of the regex (it has to match from the "(" to the ")", see "\K"): only
+     * the part of the string up to its last ")" is searched, the rest is appended unchanged.
      *
      * <p>
      * <br />
@@ -5001,12 +4983,11 @@ final class AntiXSS
      * </p>
      *
      * @param string $regex
-     * @param string $replacement
      * @param string $str
      *
      * @return string
      */
-    private function _replace_up_to_last_closing_parenthesis($regex, $replacement, $str)
+    private function _replace_up_to_last_closing_parenthesis($regex, $str)
     {
         // no match can end after the last ")"
         $lastClosingParenthesis = \strrpos($str, ')');
@@ -5014,7 +4995,14 @@ final class AntiXSS
             return $str;
         }
 
-        $tmp = \preg_replace($regex, $replacement, (string) \substr($str, 0, $lastClosingParenthesis + 1));
+        // INFO: no "$1" here, because a regex from "addNaughtyJavascriptPatterns()" can have its own groups
+        $tmp = \preg_replace_callback(
+            $regex,
+            static function (array $matches): string {
+                return '&#40;' . \substr($matches[0], 1, -1) . '&#41;';
+            },
+            (string) \substr($str, 0, $lastClosingParenthesis + 1)
+        );
         if ($tmp === null) {
             return $this->_failClosedNeutralize($str);
         }
@@ -5348,7 +5336,7 @@ final class AntiXSS
      * <p>
      * <br />
      * INFO: The names of tags and attributes are case-insensitive in HTML. An entry can also be a regex, and there the
-     * case can matter: "\d" is not "\D". So an entry with a "\" or a "(" is not changed.
+     * case can matter: "\d" is not "\D" and "[A-z]" is not "[a-z]". So an entry with a "\", "(" or "[" is not changed.
      * </p>
      *
      * @param string[] $names
@@ -5361,7 +5349,7 @@ final class AntiXSS
             static function ($name): string {
                 $name = (string) $name;
 
-                return \strpbrk($name, '\\(') === false ? \strtolower($name) : $name;
+                return \strpbrk($name, '\\([') === false ? \strtolower($name) : $name;
             },
             $names
         );

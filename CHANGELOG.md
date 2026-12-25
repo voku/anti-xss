@@ -8,7 +8,7 @@
 - fix: "removeNeverAllowedCallStrings()", "removeNeverAllowedStrAfterwards()", "addDoNotCloseHtmlTags()" and "removeDoNotCloseHtmlTags()" find a name in any case, too, and `addEvilAttributes(['SRCDOC'])` uses the same checks as "srcdoc". So `<B` is also kept after `addDoNotCloseHtmlTags(['b'])`
 - fix: "addDoNotCloseHtmlTags()" works for names with a digit, a "-", "_" or ".", e.g. "h1" or "my-tag"
 - fix: "addNeverAllowedCallStrings()" works for names like "web+foo": before, the string was used as a regex, so that "web+foo:" was never found
-- fix: "addNaughtyJavascriptPatterns()" works for a regex, e.g. `['\$\.ajax']` for "$.ajax(...)"
+- fix: "addNaughtyJavascriptPatterns()" works for a regex, e.g. `['\$\.ajax']` for "$.ajax(...)", also if it has groups: before, "eval(1)" lost its "1" then
 - fix: more than one regex with a back reference (e.g. "\1") or a named group can be used in "addNeverAllowedRegex()": before, such a regex was never found or everything was encoded
 - fix: "setReplacement()" works for strings like "US$1", "\0" or "404": before, a part of the removed string was inserted again or the char in front of it was lost
 - fix: no PHP warnings for names with less than three chars in "addNeverAllowedOnEventsAfterwards()"
