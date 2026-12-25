@@ -378,6 +378,128 @@ final class AttributeValueBreakoutTest extends \PHPUnit\Framework\TestCase
     }
 
     /**
+     * If a text in front of a quoted value is removed, then the quotes can be no quotes of a value anymore: a ">" in the
+     * value ends the tag, and the rest of the text becomes html (this is not repaired, see "Supported output contexts" in
+     * the README). So this text must be as clean as any other html.
+     */
+    public function testQuotedValueBehindRemovedTextIsCleaned()
+    {
+        $texts = [
+            'javascript:x', 'JavaScript:', 'j&#97;vascript:x', 'javascript :x', 'jar:x', 'applescript:x', 'vbscript:x',
+            'vbs:x', 'wscript:x', 'jscript:x', 'behavior:x', 'mocha:x', 'livescript:x', 'view-source:x',
+            'document.cookie', '(document).cookie', 'document.write', '.parentNode', '.innerHTML', '.appendChild',
+            '-moz-binding', 'window.location', 'expression(', '&lt;script&gt;', 'style=', 'style=x', 'onclick=',
+            'onclick=x', 'formaction=x', 'xlink:href=x', 'xlink:href=javascript:x', 'srcdoc=', 'srcdoc=x', '</script',
+        ];
+        $prefixes = ['', 'lang=', 'lang= ', 'lang="a" '];
+        $suffixes = [' title=', ' id=1 title=', "\n\ttitle = ", '=', ' =title='];
+        $values = [
+            '><img src=x onerror=alert(1)><script>alert(2)</script><b class=x>y',
+            ' onclick=alert(1) onfocus=alert(2) autofocus style=x srcdoc=x x=',
+            '><svg onload=alert(1)><iframe src=javascript:alert(2)></iframe><a href=javascript:alert(3)>y</a>',
+            '&gt;&lt;img src=x onerror&#61;alert(1)&gt;',
+        ];
+
+        $antiXss = new AntiXSS();
+        foreach ($texts as $text) {
+            foreach ($prefixes as $prefix) {
+                foreach ($suffixes as $suffix) {
+                    foreach (['"', '\''] as $quote) {
+                        $html = '';
+                        foreach ($values as $value) {
+                            $html .= '<p ' . $prefix . $text . $suffix . $quote . $value . $quote . '>u</p>';
+                        }
+
+                        $output = $antiXss->xss_clean($html);
+                        static::assertTrue($antiXss->isXssFound(), $html);
+                        static::assertSame(0, \preg_match('/<(?:script|svg|iframe)|<[^>]*[\s"\'\/](?:on[a-z]+|style|srcdoc)\s*+=|javascript:/i', $output), $html . ' => ' . $output);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * The current results for harmless html in the value, see "testQuotedValueBehindRemovedTextIsCleaned()".
+     */
+    public function testHarmlessQuotedValueBehindRemovedText()
+    {
+        $value = '"><b class=x>y"';
+        foreach ([
+            // the name and the "=" of the next attribute are removed, too
+            '<p javascript:x title=' . $value . '>u</p>'         => '<p ' . $value . '>u</p>',
+            '<p javascript:x id=1 title=' . $value . '>u</p>'    => '<p ' . $value . '>u</p>',
+            '<p lang=a,vbscript:x title=' . $value . '>u</p>'    => '<p lang=a,' . $value . '>u</p>',
+            '<p lang=javascript:x title=' . $value . '>u</p>'    => '<p lang=' . $value . '>u</p>',
+            '<p lang=onfoo title=' . $value . '>u</p>'           => '<p lang=onfoo title=' . $value . '>u</p>',
+            // only the value in front of it is removed
+            '<p lang=document.cookie title=' . $value . '>u</p>' => '<p lang= title=' . $value . '>u</p>',
+            '<p lang=onclick=x title=' . $value . '>u</p>'       => '<p lang= title=' . $value . '>u</p>',
+            // only the name is removed
+            '<p document.cookie=' . $value . '>u</p>'            => '<p =' . $value . '>u</p>',
+            // end tags have attributes, too
+            '<p>u</p javascript:x title=' . $value . '>'         => '<p>u</p ' . $value . '>',
+            // text is not changed
+            'a = b = "c" <p title="a = b = \'c\'">a = "c", = "d"</p>' . self::FOUND => 'a = b = "c" <p title="a = b = \'c\'">a = "c", = "d"</p>',
+        ] as $input => $expected) {
+            $output = (new AntiXSS())->xss_clean($input);
+            static::assertSame($expected, $output, $input);
+            static::assertSame($expected, (new AntiXSS())->xss_clean($output), $input);
+        }
+    }
+
+    /**
+     * An open tag at the end of the text is no reason for a warning or a deprecation.
+     */
+    public function testOpenTagBehindRemovedText()
+    {
+        \set_error_handler(static function (int $severity, string $message): bool {
+            throw new \ErrorException($message, 0, $severity);
+        });
+
+        try {
+            foreach (['<', '</', '<p', '</p', '<p ', '<p a', '<p a=', '<p a= ', '<p a="', '<p =', '<p ="', '<p a= b=', '<p a= ='] as $end) {
+                static::assertStringStartsWith('<p lang= title="a">b</p>', (new AntiXSS())->xss_clean('<p lang=document.cookie title="a">b</p>' . $end), $end);
+            }
+        } finally {
+            \restore_error_handler();
+        }
+    }
+
+    /**
+     * INFO: this needs a fresh process, see "testLongValues()"
+     *
+     * @runInSeparateProcess
+     *
+     * @preserveGlobalState disabled
+     */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testLongWhitespaceBehindRemovedTextNeedsLinearRuntimeWithoutPcreJit()
+    {
+        $originalJit = \ini_get('pcre.jit');
+        \ini_set('pcre.jit', '0');
+
+        try {
+            $whitespace = \str_repeat(' ', 150000);
+            foreach ([
+                '<p javascript:x' . $whitespace . 'y>u</p>',
+                '<p javascript:x' . $whitespace . 'title="a">u</p>',
+                '<p lang=document.cookie' . $whitespace . 'y>u</p>',
+                '<p document.cookie=' . $whitespace . '"a">u</p>',
+                '<p style=' . $whitespace . 'title="a">u</p>',
+            ] as $input) {
+                $start = \microtime(true);
+                $output = (new AntiXSS())->xss_clean($input);
+                static::assertLessThan(5.0, \microtime(true) - $start, \str_replace($whitespace, ' ', $input));
+                static::assertStringEndsWith('u</p>', $output);
+            }
+        } finally {
+            \ini_set('pcre.jit', (string) $originalJit);
+        }
+    }
+
+    /**
      * Many values that must be quoted / escaped need linear runtime.
      */
     public function testManyValuesNeedLinearRuntime()
@@ -387,6 +509,9 @@ final class AttributeValueBreakoutTest extends \PHPUnit\Framework\TestCase
             'quoted'   => 'a%d="x&quot; y" ',
             'style'    => 'a%d="a style=" class="b" ',
             'action'   => 'a%d="a formaction=" class="b" ',
+            'no value' => 'a%d=document.cookie class="b" ',
+            'no name'  => 'document.cookie="%d" ',
+            'next'     => 'javascript:x a%d="b" ',
         ] as $name => $attribute) {
             $attributes = '';
             for ($i = 0; $i < 1000; ++$i) {
