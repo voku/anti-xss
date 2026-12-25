@@ -46,7 +46,8 @@ jobs:
         uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: ${{ matrix.php }}
-          coverage: xdebug
+          # only the PHP 8.3 job uses the coverage (for Coveralls, Codecov and Infection), without it the tests are much faster
+          coverage: ${{ matrix.php == '8.3' && 'xdebug' || 'none' }}
           extensions: zip
           tools: composer
 
@@ -83,10 +84,12 @@ jobs:
           XDEBUG_MODE: coverage
         run: |
           mkdir -p build/logs
-          if [ "$(php -r 'echo PHP_VERSION_ID;')" -ge 80100 ]; then
+          if [[ "${{ matrix.php }}" == "8.3" ]]; then
             php vendor/bin/phpunit -c phpunit.xml --coverage-clover=build/logs/clover.xml
+          elif [ "$(php -r 'echo PHP_VERSION_ID;')" -ge 80100 ]; then
+            php vendor/bin/phpunit -c phpunit.xml --no-coverage
           else
-            php vendor/bin/phpunit -c phpunit9.xml --coverage-clover=build/logs/clover.xml
+            php vendor/bin/phpunit -c phpunit9.xml --no-coverage
           fi
 
       - name: Run phpstan
