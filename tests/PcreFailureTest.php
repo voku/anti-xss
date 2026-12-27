@@ -259,13 +259,14 @@ final class PcreFailureTest extends \PHPUnit\Framework\TestCase
      * @param AntiXSS $antiXss
      * @param string  $name
      * @param mixed[] $args
+     * @param int     $backtrackLimit
      *
      * @return mixed
      */
-    private static function invokeWithFailingPcre(AntiXSS $antiXss, $name, array $args)
+    private static function invokeWithFailingPcre(AntiXSS $antiXss, $name, array $args, $backtrackLimit = 1)
     {
         $originalBacktrackLimit = \ini_get('pcre.backtrack_limit');
-        \ini_set('pcre.backtrack_limit', '1');
+        \ini_set('pcre.backtrack_limit', (string) $backtrackLimit);
         try {
             return self::method($name)->invokeArgs($antiXss, $args);
         } finally {
@@ -341,6 +342,68 @@ final class PcreFailureTest extends \PHPUnit\Framework\TestCase
         static::assertTrue($tail['a']);
         static::assertFalse(\strpos($decoded, '<') !== false, $decoded);
         static::assertTrue($antiXssDecode->isXssFound());
+    }
+
+    /**
+     * Every regex of "_remove_evil_attributes()" fails with another limit, so also the simpler regex and the removal
+     * without a regex behind it are needed. No evil attribute is left in any of these cases.
+     *
+     * @runInSeparateProcess
+     *
+     * @preserveGlobalState disabled
+     *
+     * @return void
+     */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testEvilAttributesAreRemovedIfPcreFails()
+    {
+        $longText = \str_repeat('x ', 400);
+        $payloads = [
+            '<div style="width: expression(alert(1))">x</div>',
+            '<div title="' . $longText . '" style="width: expression(alert(1))">x</div>',
+            '<div onclick="alert(1)">x</div>',
+            "<div formaction = \t'javascript:alert(1)'>x</div>",
+            '<div onclick=alert(1) formaction=x>x</div>',
+            '<div ' . $longText . ' onclick=alert(1)>x</div>',
+        ];
+
+        $originalJit = \ini_get('pcre.jit');
+        \ini_set('pcre.jit', '0');
+        $outputs = [];
+        try {
+            foreach ([1, 20, 100, 500, 1000, 2000, 4000] as $backtrackLimit) {
+                foreach ($payloads as $payload) {
+                    // the first call prepares the lists of the attributes
+                    $antiXss = new AntiXSS();
+                    $antiXss->xss_clean('<b>x</b>');
+
+                    $outputs[$backtrackLimit . ': ' . $payload] = (string) self::invokeWithFailingPcre($antiXss, '_remove_evil_attributes', [$payload], $backtrackLimit);
+                }
+            }
+        } finally {
+            \ini_set('pcre.jit', (string) $originalJit);
+        }
+
+        foreach ($outputs as $case => $output) {
+            static::assertSame([], self::dangers($output), $case . ' => ' . $output);
+            static::assertFalse(\strpos($output, '<') !== false && \stripos($output, 'style') !== false, $case . ' => ' . $output);
+        }
+    }
+
+    /**
+     * The removals without a regex: an unclosed tag at the end, and whitespace on both sides of the "=".
+     *
+     * @return void
+     */
+    public function testRemovalsWithoutRegex()
+    {
+        $removeTag = self::method('_failClosedRemoveTag');
+        static::assertSame('a <videos> ', $removeTag->invoke(new AntiXSS(), 'a <videos> <video src=x', 'video'));
+        static::assertSame('a  b', $removeTag->invoke(new AntiXSS(), 'a <video src=x> b', 'video'));
+
+        $removeAttributes = self::method('_failClosedRemoveAttributesByName');
+        static::assertSame('<a  b>', $removeAttributes->invoke(new AntiXSS(), "<a style = \t\"x\" b>", ['style']));
     }
 
     /**
