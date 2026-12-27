@@ -1,5 +1,9 @@
 # Changelog
 
+### 4.2.5 (2026-12-27)
+
+- Laravel: projects with Laravel can install anti-xss 4.2 without an alias in their "composer.json", because "voku/portable-ascii" 2.1.2 is allowed, next to 3.x. Before, Composer kept them on 4.1.x. The filter gives the same results with both versions, and the slugs of Laravel stay the same. For all other projects nothing changes
+
 ### 4.2.4 (2026-12-25)
 
 - fix: "addNeverAllowedRegex()" also takes a list, e.g. `['foo123']`: a match is replaced with the replacement from "setReplacement()", also if that is set later. Before, every "0" in the text was replaced instead (#260, #265)

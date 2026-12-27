@@ -23,7 +23,7 @@
   ],
   "require": {
     "php": ">=7.1.0",
-    "voku/portable-ascii": "^3.0",
+    "voku/portable-ascii": "^2.1.2 || ^3.0",
     "voku/portable-utf8": "^7.0"
   },
   "require-dev": {
