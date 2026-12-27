@@ -197,6 +197,7 @@ jobs:
           }
 
           run_fixture tests/browser/event-handler-attributes.php events
+          run_fixture tests/browser/sanitized-output.php output
           # GHSA-28pp uses Chromium-only events ("onvalidationstatuschange", "onpromptaction", ...): Firefox and
           # WebKit do not execute them, so their raw control only has to be detected there
           if [[ "$ENGINE" == chromium ]]; then
