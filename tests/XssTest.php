@@ -3446,10 +3446,12 @@ nodeValue+outerHTML>/*click me', $str);
             ] as $input => $expected
         ) {
             $antiXss = new AntiXSS();
-            $start = \microtime(true);
             static::assertSame($expected, $antiXss->xss_clean($input));
-            static::assertLessThan(5.0, \microtime(true) - $start);
             static::assertTrue($antiXss->isXssFound());
+
+            $result = $this->cleanInSeparateProcessWithoutCoverage($input);
+            static::assertSame($expected, $result['output']);
+            static::assertLessThan(5.0, $result['duration']);
         }
 
         // a name directly behind another name is only removed together with the name in front of it
@@ -3590,16 +3592,16 @@ nodeValue+outerHTML>/*click me', $str);
     {
         // every pass of the main loop in "_do()" only removes one layer of e.g. "windowwindow.location.location"
         // but runs all filters on the whole string: 98 layers needed 100 passes (~12 seconds for this input)
-        $images = \str_repeat('<img src="a.png">' . "\n", 2000);
+        $input = \str_repeat('<img src="a.png">' . "\n", 2000)
+                 . \str_repeat('window', 98) . 'window.location' . \str_repeat('.location', 98);
         $antiXss = new AntiXSS();
-        $start = \microtime(true);
-        $output = $antiXss->xss_clean(
-            $images . \str_repeat('window', 98) . 'window.location' . \str_repeat('.location', 98)
-        );
-        $duration = \microtime(true) - $start;
-        static::assertLessThan(5.0, $duration);
+        $output = $antiXss->xss_clean($input);
         static::assertTrue($antiXss->isXssFound());
         static::assertFalse(\strpos($output, '<'));
+
+        $result = $this->cleanInSeparateProcessWithoutCoverage($input);
+        static::assertSame($output, $result['output']);
+        static::assertLessThan(5.0, $result['duration']);
 
         // the same for other filters; more than 100 layers did throw a "non-converging sanitization loop"-exception
         $evalNested = \str_repeat('eval(', 150) . \str_repeat(')', 150);
@@ -4115,17 +4117,18 @@ nodeValue+outerHTML>/*click me', $str);
         ];
 
         foreach ($testArray as $str => $isXss) {
-            $antiXss = new AntiXSS();
-            $start = \microtime(true);
-            $result = $antiXss->xss_clean($str);
-            $duration = \microtime(true) - $start;
-
             $info = 'testing: ' . \substr($str, 0, 12) . '... (' . \strlen($str) . ' bytes)';
-            static::assertLessThan(5.0, $duration, $info);
+
+            $antiXss = new AntiXSS();
+            $output = $antiXss->xss_clean($str);
             static::assertSame($isXss, $antiXss->isXssFound(), $info);
             if ($isXss === false) {
-                static::assertSame($str, $result, $info);
+                static::assertSame($str, $output, $info);
             }
+
+            $result = $this->cleanInSeparateProcessWithoutCoverage($str);
+            static::assertSame($output, $result['output'], $info);
+            static::assertLessThan(5.0, $result['duration'], $info);
         }
 
         // the result is the same as before: a call in front of the last ")" is encoded, the rest is kept
