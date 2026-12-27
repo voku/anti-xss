@@ -5951,7 +5951,9 @@ nodeValue+outerHTML>/*click me', $str);
                     $small = $results[$i * 4 + $j];
                     $big = $results[$i * 4 + 2 + $j];
 
-                    // 8x the input needs ~8x the time, and 64x with a quadratic runtime
+                    // 8x the input needs ~8x the time, and 64x with a quadratic runtime. Times below 4 ms count as 4 ms,
+                    // because a short break of the process would be enough to fail there: so up to 96 ms for 128 kB
+                    // are always ok
                     static::assertLessThan(5.0, $big['duration'], $info);
                     static::assertLessThan(24 * \max(0.004, $small['duration']), $big['duration'], $info);
 

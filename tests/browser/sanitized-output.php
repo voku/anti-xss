@@ -23,8 +23,13 @@ if (\count($argv) > 1 && !$rawMode) {
  *
  * The same file is used for Chromium, Firefox and WebKit (see "tests/browser/run-browsers.mjs").
  */
+$corpus = \json_decode((string) \file_get_contents(\dirname(__DIR__) . '/fixtures/differential_corpus.json'), true);
+if (!\is_array($corpus) || \count($corpus) !== 2000) {
+    throw new \RuntimeException('The differential corpus is missing or not complete.');
+}
+
 $inputs = [];
-foreach (\json_decode((string) \file_get_contents(\dirname(__DIR__) . '/fixtures/differential_corpus.json'), true) as $i => $case) {
+foreach ($corpus as $i => $case) {
     $inputs['corpus-' . $i] = $case['input'];
 }
 
