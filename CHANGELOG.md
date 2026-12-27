@@ -1,5 +1,19 @@
 # Changelog
 
+### 4.1.53 (2026-12-27)
+
+Backport of the denial-of-service fixes from 4.2.0, for projects that can not use 4.2 yet. Please update: with 4.1.52, a crafted text of 4 kB kept "xss_clean()" busy for up to 8 seconds, now the runtime is linear (~10 ms for 16 kB of the same text, ~0.2 s for 256 kB).
+
+- security: all evil attributes of a tag (e.g. "style", "formaction" or event handlers) are removed in one linear pass: before, every pass removed only one of them and needed quadratic time, and 100 or more of them ended in the "non-converging sanitization loop"-exception
+- security: the main loop runs at most 10 times per "xss_clean()" call, of input that is still not clean then (e.g. deeply nested strings) only plain text is kept
+- security: attribute values are not cleaned again in every pass (cache for the current call, max. 8 MB), and the quoted attributes of a tag are collected in one pass
+- security: the regexes for "data:" URLs, `src="...js"`, script-tags, html comments, "style" attributes and the js callbacks are linear, also without the PCRE JIT; the names of the rules for "removeNeverAllowedRegex()" are unchanged
+- security: adjacent event names, leading BOMs, nested script-tags and entity references without ";" do not need one pass each anymore
+- security: less memory for many "<" or entity references in a tag (before, 2 MB of "<" in a tag exceeded a "memory_limit" of 128M)
+- security: "data:" URLs with a tab or newline inside of "base64" and a space behind it are removed, too
+- INFO: the output is the same as before for harmless html and for almost all attacks; if something was removed, then the harmless rest of a broken tag can differ (e.g. `<b form form form form=1 =2 =2 =2>` => `<b form form >` instead of `<b >`)
+- tests: many repeated parts need linear time, see "testRepeatedPartsNeedLinearTime()"
+
 ### 4.1.52 (2026-12-25)
 
 - security: an unquoted attribute value with an encoded space (e.g. `title=a&#32;srcdoc=...` or `title=a%20srcdoc=...`) is now quoted (`title="a%20srcdoc&#61;..."`) before the decoding, so that the rest of the value can not become a new attribute; 4.1.51 did this also in tags with a quoted attribute, older versions in other tags
