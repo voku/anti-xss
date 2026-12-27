@@ -4651,5 +4651,4 @@ nodeValue+outerHTML>/*click me', $str);
 
         return $results;
     }
-
 }
