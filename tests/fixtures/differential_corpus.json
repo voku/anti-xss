@@ -8821,7 +8821,7 @@
     },
     {
         "input": "%0b<url( javascript::\n\\expression(style=style= onclick&#58",
-        "output": "&lt;url( \\",
+        "output": "&lt;url( \\ onclick:",
         "found": true
     },
     {

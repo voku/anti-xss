@@ -15,6 +15,12 @@ use voku\helper\AntiXSS;
  * (e.g. "&lt;-onclick", "<!--onerror="), and an event handler attribute with an unclosed quoted value is removed
  * up to the end of the input.
  *
+ * Updated after 4.1.52 (1 of 2000 results changed, reviewed): all evil attributes of a tag are removed in one pass,
+ * from left to right, so in "style=style= onclick&#58" the second "style=" is the value of the first one and the
+ * text behind it is kept.
+ * This is harmless: the "<" in front of it is encoded, so "onclick:" is text there. 4.1.52 also kept it, e.g. for
+ * "<url( onclick:" => "&lt;url( onclick:". In a tag, the attribute is removed ("<p onclick:=alert(1)>" => "<p >").
+ *
  * Regenerate the fixture (only for intended changes): ANTI_XSS_UPDATE_CORPUS=1 php vendor/bin/phpunit tests/DifferentialCorpusTest.php
  *
  * @internal
