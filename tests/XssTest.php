@@ -5905,49 +5905,217 @@ nodeValue+outerHTML>/*click me', $str);
         static::assertTrue($antiXss->isXssFound());
     }
 
+    public function testRepeatedPartsNeedLinearTime()
+    {
+        // repeated parts which needed (at least) quadratic runtime before 4.2.0: 4 kB of e.g. "</style=" or "onclick=</"
+        // needed 2 - 8 seconds and ended in the "non-converging sanitization loop"-exception, now ~10 ms for 16 kB
+        $parts = [
+            '</style=',
+            '<!style=',
+            '<%style=',
+            'style=<!',
+            'style=%3C',
+            'onclick=<%',
+            'onclick=</',
+            'xlink:href=</',
+            'formaction=</',
+            '<b style=',
+            'style=x <b ',
+            'data:',
+            'data: ',
+            'src="',
+            '<!--',
+            '<script>',
+            '&lt;onclick',
+            '<b title="onclick=" ',
+        ];
+
+        // a real attack behind the parts, so that it is not enough to be fast
+        $attack = '"\'--></script><img src=x onerror=alert(1)>';
+
+        $inputs = [];
+        foreach ($parts as $part) {
+            foreach ([16000, 128000] as $bytes) {
+                $repeated = \str_repeat($part, (int) ($bytes / \strlen($part)));
+                $inputs[] = $repeated;
+                $inputs[] = $repeated . $attack;
+            }
+        }
+
+        foreach (['1', '0'] as $jit) {
+            $results = $this->cleanAllInSeparateProcessWithoutCoverage($inputs, ['pcre.jit' => $jit]);
+
+            foreach ($parts as $i => $part) {
+                foreach (['without', 'with'] as $j => $withAttack) {
+                    $info = 'testing: ' . $part . ' ' . $withAttack . ' an attack, pcre.jit=' . $jit;
+                    $small = $results[$i * 4 + $j];
+                    $big = $results[$i * 4 + 2 + $j];
+
+                    // 8x the input needs ~8x the time, and 64x with a quadratic runtime. Times below 4 ms count as 4 ms,
+                    // because a short break of the process would be enough to fail there: so up to 96 ms for 128 kB
+                    // are always ok
+                    static::assertLessThan(5.0, $big['duration'], $info);
+                    static::assertLessThan(24 * \max(0.004, $small['duration']), $big['duration'], $info);
+
+                    foreach ([$small, $big] as $result) {
+                        static::assertSame([], self::activeHtml($result['output']), $info);
+                        if ($withAttack === 'with') {
+                            static::assertTrue($result['found'], $info);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    public function testActiveHtmlIsFoundInTheUncleanedInput()
+    {
+        // the check of the test above itself
+        foreach ([
+            '<b>x</b><img src=x onerror=alert(1)>'          => ['onerror'],
+            '<b style=x>x</b>'                              => ['style'],
+            '<p><script>x</script></p>'                     => ['<script>'],
+            '<a href="java&#10;script:alert(1)">x</a>'      => ['href=javascript:'],
+            '<form><button formaction=x>x</button></form>'  => ['formaction'],
+            '<a href="https://example.com/?onclick=1">x</a>' => [],
+            '&lt;img onerror=alert(1)&gt; onclick=alert(1)' => [],
+        ] as $html => $expected) {
+            static::assertSame($expected, self::activeHtml($html), $html);
+        }
+    }
+
     /**
-     * Clean a string in a separate PHP process without code coverage, for a time limit: under coverage (e.g. CI
-     * with "XDEBUG_MODE=coverage", above all Xdebug 2 on PHP 7.1) the loops of the filter in PHP code run many
-     * times slower, so a limit measured there says nothing about the code. The tests still clean the same input
-     * in this process too, so that coverage and mutation testing see that run.
+     * What is still active in the html, read by libxml and not by the regexes of the library.
+     *
+     * INFO: "tests/browser/sanitized-output.php" is a stricter check with the parsers of real browsers
+     *
+     * @param string $html
+     *
+     * @return string[]
+     */
+    private static function activeHtml($html): array
+    {
+        $document = new \DOMDocument();
+        $useInternalErrors = \libxml_use_internal_errors(true);
+        $document->loadHTML('<?xml encoding="UTF-8"><body><div>' . $html, \defined('LIBXML_PARSEHUGE') ? \LIBXML_PARSEHUGE : 0);
+        \libxml_clear_errors();
+        \libxml_use_internal_errors($useInternalErrors);
+
+        $active = [];
+        foreach ($document->getElementsByTagName('*') as $element) {
+            if (\in_array(\strtolower($element->nodeName), ['script', 'style', 'iframe', 'object', 'embed', 'base', 'meta', 'link'], true)) {
+                $active['<' . $element->nodeName . '>'] = true;
+            }
+            foreach ($element->attributes as $attribute) {
+                $name = \strtolower($attribute->nodeName);
+                if (\strncmp($name, 'on', 2) === 0 || \in_array($name, ['style', 'formaction', 'xlink:href', 'srcdoc'], true)) {
+                    $active[$name] = true;
+                }
+                if (\preg_match('/^(?:javascript|vbscript):/i', (string) \preg_replace('/[\x00-\x20]+/', '', (string) $attribute->nodeValue)) === 1) {
+                    $active[$name . '=javascript:'] = true;
+                }
+            }
+        }
+
+        return \array_keys($active);
+    }
+
+    /**
+     * INFO: the tests still clean the same input in this process too, so that coverage and mutation testing see that run
      *
      * @param string $input
      *
      * @return array{duration: float, found: bool, output: string}
+     *
+     * @see cleanAllInSeparateProcessWithoutCoverage()
      */
     private function cleanInSeparateProcessWithoutCoverage($input)
     {
-        $inputFile = (string) \tempnam(\sys_get_temp_dir(), 'anti_xss_input_');
-        $scriptFile = (string) \tempnam(\sys_get_temp_dir(), 'anti_xss_script_');
-        \file_put_contents($inputFile, $input);
-        \file_put_contents(
-            $scriptFile,
-            '<?php require ' . \var_export(\dirname(__DIR__) . '/vendor/autoload.php', true) . ';'
-            . '$input = (string) file_get_contents(' . \var_export($inputFile, true) . ');'
-            . '$antiXss = new \voku\helper\AntiXSS();'
-            . '$start = microtime(true);'
-            . '$output = $antiXss->xss_clean($input);'
-            . '$duration = microtime(true) - $start;'
-            . 'echo base64_encode(serialize(["duration" => $duration, "found" => $antiXss->isXssFound() === true, "output" => $output]));'
-        );
+        return $this->cleanAllInSeparateProcessWithoutCoverage([$input])[0];
+    }
 
-        $output = [];
-        \exec(
-            'XDEBUG_MODE=off ' . \escapeshellarg(\PHP_BINARY)
-            . ' -d xdebug.coverage_enable=0 -d xdebug.default_enable=0 -d max_execution_time=0 '
-            . \escapeshellarg($scriptFile) . ' 2>&1',
-            $output,
-            $exitCode
-        );
-        \unlink($inputFile);
-        \unlink($scriptFile);
-
-        static::assertSame(0, $exitCode, \implode("\n", $output));
-        $result = \unserialize((string) \base64_decode((string) \end($output), true), ['allowed_classes' => false]);
-        if (!\is_array($result)) {
-            static::fail(\implode("\n", $output));
+    /**
+     * Clean strings in a separate PHP process without code coverage, for a time limit: under coverage (e.g. CI
+     * with "XDEBUG_MODE=coverage", above all Xdebug 2 on PHP 7.1) the loops of the filter in PHP code run many
+     * times slower, so a limit measured there says nothing about the code.
+     *
+     * The process is killed after 60 seconds, so that an endless loop can not block the tests.
+     *
+     * @param string[]              $inputs
+     * @param array<string, string> $iniSettings
+     *
+     * @return array<int, array{duration: float, found: bool, output: string}>
+     */
+    private function cleanAllInSeparateProcessWithoutCoverage(array $inputs, array $iniSettings = [])
+    {
+        $iniSettings += ['xdebug.coverage_enable' => '0', 'xdebug.default_enable' => '0', 'max_execution_time' => '0'];
+        $command = 'exec ' . \escapeshellarg(\PHP_BINARY);
+        foreach ($iniSettings as $name => $value) {
+            $command .= ' -d ' . \escapeshellarg($name . '=' . $value);
         }
 
-        return $result;
+        $files = [];
+        $process = null;
+        try {
+            foreach (['input', 'script', 'output'] as $name) {
+                $files[$name] = (string) \tempnam(\sys_get_temp_dir(), 'anti_xss_' . $name . '_');
+            }
+            \file_put_contents($files['input'], \serialize($inputs));
+            \file_put_contents(
+                $files['script'],
+                '<?php require ' . \var_export(\dirname(__DIR__) . '/vendor/autoload.php', true) . ';'
+                // the first call also loads and compiles everything
+                . 'if (count($inputs = unserialize((string) file_get_contents(' . \var_export($files['input'], true) . '))) > 1) {'
+                . '(new \voku\helper\AntiXSS())->xss_clean("<b onclick=x>x</b>");'
+                . '}'
+                . '$results = [];'
+                . 'foreach ($inputs as $input) {'
+                . '$antiXss = new \voku\helper\AntiXSS();'
+                . '$start = microtime(true);'
+                . '$output = $antiXss->xss_clean($input);'
+                . '$duration = microtime(true) - $start;'
+                . '$results[] = ["duration" => $duration, "found" => $antiXss->isXssFound() === true, "output" => $output];'
+                . '}'
+                . 'echo "\n", base64_encode(serialize($results));'
+            );
+
+            $process = \proc_open(
+                $command . ' ' . \escapeshellarg($files['script']),
+                [0 => ['file', '/dev/null', 'r'], 1 => ['file', $files['output'], 'w'], 2 => ['file', $files['output'], 'a']],
+                $pipes,
+                null,
+                ['XDEBUG_MODE' => 'off'] + \getenv()
+            );
+            if (!\is_resource($process)) {
+                static::fail('the process was not started');
+            }
+
+            $end = \microtime(true) + 60;
+            while (($status = \proc_get_status($process))['running'] && \microtime(true) < $end) {
+                \usleep(5000);
+            }
+            if ($status['running']) {
+                \proc_terminate($process, 9);
+                static::fail('killed after 60 seconds, testing: ' . \substr($inputs[0], 0, 100));
+            }
+
+            $output = (string) \file_get_contents($files['output']);
+        } finally {
+            if (\is_resource($process)) {
+                \proc_close($process);
+            }
+            foreach ($files as $file) {
+                \unlink($file);
+            }
+        }
+
+        static::assertSame(0, $status['exitcode'], $output);
+        $lines = \explode("\n", $output);
+        $results = \unserialize((string) \base64_decode((string) \end($lines), true), ['allowed_classes' => false]);
+        if (!\is_array($results)) {
+            static::fail($output);
+        }
+
+        return $results;
     }
 }
