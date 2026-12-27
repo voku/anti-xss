@@ -204,3 +204,4 @@ jobs:
           fi
           run_fixture tests/browser/ghsa-v42h-26cv-jpgq.php ghsa
           run_fixture tests/browser/sanitizer-suites.php suites
+          run_fixture tests/browser/sanitized-output.php output
