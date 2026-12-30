@@ -1546,12 +1546,19 @@ final class XssTest extends \PHPUnit\Framework\TestCase
         }
 
         // the limit is for all steps together, and not only for the strings that are not checked yet
-        $crafted = \str_repeat('&#0', 85);
-        $start = \microtime(true);
-        for ($i = 0; $i < 3000; ++$i) {
-            self::isEncodedJavaScriptUrl($crafted);
+        //
+        // INFO: compared with a string that has only one way to read it, because the time itself depends on the machine
+        //       (e.g. with Xdebug): it takes about 2 times longer, and more than 20 times with one limit per string
+        $durations = [];
+        foreach (['%20', '&#0'] as $part) {
+            $crafted = \str_repeat($part, 85);
+            $start = \microtime(true);
+            for ($i = 0; $i < 200; ++$i) {
+                self::isEncodedJavaScriptUrl($crafted);
+            }
+            $durations[] = \microtime(true) - $start;
         }
-        static::assertLessThan(3.0, \microtime(true) - $start);
+        static::assertLessThan(10 * $durations[0], $durations[1]);
 
         // and this is fast
         foreach (['&#0', '&#9%39', '%25', '&#x&#x', '&#1&#48', '%2%35', "\x00", '&', '%', '&amp', '%%32%35'] as $part) {
