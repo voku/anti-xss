@@ -62,4 +62,17 @@ final class XssArrayTest extends \PHPUnit\Framework\TestCase
 
         static::assertSame($resultArray, (new AntiXSS())->xss_clean($testArray));
     }
+
+    public function testKeysAreNotCleaned()
+    {
+        // INFO: only the values are cleaned, so the application must escape or check the keys
+        $antiXss = new AntiXSS();
+        $array = ['<script>alert(1)</script>' => 'foo', 'onclick' => ['javascript:alert(1)' => 'bar'], 5 => 'lall'];
+
+        static::assertSame($array, $antiXss->xss_clean($array));
+        static::assertFalse($antiXss->isXssFound());
+
+        static::assertSame(['<b>' => ''], $antiXss->xss_clean(['<b>' => '<script>alert(1)</script>']));
+        static::assertTrue($antiXss->isXssFound());
+    }
 }

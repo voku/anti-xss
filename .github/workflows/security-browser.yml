@@ -183,15 +183,15 @@ jobs:
           set -euo pipefail
 
           run_fixture() {
-            local fixture="$1" prefix="$2" raw_expectation="${3:-fail}" name
+            local fixture="$1" prefix="$2" raw_expectation="${3:-fail}" checked="${4:-}" name
             name="$(basename "$fixture" .php)"
 
             php "$fixture" > "$RUNNER_TEMP/$name-sanitized.html"
-            node tests/browser/run-browsers.mjs "$ENGINE" "$RUNNER_TEMP/$name-sanitized.html" "$prefix" pass
+            node tests/browser/run-browsers.mjs "$ENGINE" "$RUNNER_TEMP/$name-sanitized.html" "$prefix" pass "$checked"
 
             # negative control: the unsanitized payloads must be detected and (if this engine supports them) execute
             php "$fixture" --raw > "$RUNNER_TEMP/$name-raw.html"
-            node tests/browser/run-browsers.mjs "$ENGINE" "$RUNNER_TEMP/$name-raw.html" "$prefix" "$raw_expectation"
+            node tests/browser/run-browsers.mjs "$ENGINE" "$RUNNER_TEMP/$name-raw.html" "$prefix" "$raw_expectation" "$checked"
           }
 
           run_fixture tests/browser/event-handler-attributes.php events
@@ -205,3 +205,5 @@ jobs:
           run_fixture tests/browser/ghsa-v42h-26cv-jpgq.php ghsa
           run_fixture tests/browser/sanitizer-suites.php suites
           run_fixture tests/browser/sanitized-output.php output
+          # the number of checked links is also here, so that no case gets lost in the fixture
+          run_fixture tests/browser/link-urls.php links fail 2052

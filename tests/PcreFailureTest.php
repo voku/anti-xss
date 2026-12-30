@@ -21,6 +21,26 @@ use voku\helper\UTF8;
 final class PcreFailureTest extends \PHPUnit\Framework\TestCase
 {
     /**
+     * @var string <p>The "preg_*()"-call that fails ("line:number in the line"), see "classWithFailingRegex()".</p>
+     */
+    private static $failingCall = '';
+
+    /**
+     * @var int <p>0: the call fails every time, 1: only the first time it is used, 2: only the second time</p>
+     */
+    private static $failingTime = 0;
+
+    /**
+     * @var array<string, int> <p>How often every "preg_*()"-call was used.</p>
+     */
+    private static $regexCalls = [];
+
+    /**
+     * @var bool
+     */
+    private static $lastCallFailed = false;
+
+    /**
      * @return string[]
      */
     private static function payloads(): array
@@ -49,6 +69,11 @@ final class PcreFailureTest extends \PHPUnit\Framework\TestCase
             '<div style="width: expression(alert(1))">x</div>',
             '<svg><a xlink:href="javascript:alert(1)"><text>x</text></a></svg>',
             '<a href="data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==">x</a>',
+            'javascript: Username',
+            'JavaScript: The Good Parts',
+            'java&#115;cript&Tab;&colon; Username',
+            'javascript&amp;colon; Username',
+            'java%2573cript%26%2358 Username',
             '+ADw-script+AD4-alert(1)+ADw-/script+AD4-',
             '&#60;script&#62;alert(1)&#60;/script&#62;',
             '<template shadowrootmode=open><img src=x onerror=alert(1)></template>',
@@ -87,6 +112,13 @@ final class PcreFailureTest extends \PHPUnit\Framework\TestCase
             }
         }
 
+        // the string itself as a link, also if the application decodes it first (e.g. "javascript%3A", "vbscript&amp;colon;")
+        //
+        // INFO: the tags above are not enough for that, because such a string has no tag
+        if (self::isScriptUrl($output)) {
+            $dangers[] = 'script url (the string as a link)';
+        }
+
         // attribute and CSS keywords are only dangerous inside of a tag
         if (\strpos($output, '<') !== false) {
             foreach (['srcdoc', 'expression(', 'formaction', 'shadowrootmode', 'xlink:href'] as $needle) {
@@ -107,6 +139,48 @@ final class PcreFailureTest extends \PHPUnit\Framework\TestCase
     }
 
     /**
+     * Is the string a URL with a never allowed scheme (e.g. "javascript:") for the browser, also after the application
+     * decoded it? All encoded chars are decoded again and again (the numbers first and also without ";", like the browser
+     * does it), then the control chars and spaces are removed.
+     *
+     * INFO: this is independent of the library on purpose (no regex or method of it is used)
+     *
+     * @param string $string
+     *
+     * @return bool
+     */
+    private static function isScriptUrl($string): bool
+    {
+        $string = (string) \substr($string, 0, 512);
+        for ($i = 0; $i < 16; ++$i) {
+            $decoded = (string) \preg_replace_callback('/&#(?:x([0-9a-f]++)|([0-9]++));?+/i', static function (array $match): string {
+                $number = ($match[1] ?? '') !== '' ? \hexdec($match[1]) : (int) $match[2];
+
+                return $number < 128 ? \chr((int) $number) : '~';
+            }, $string);
+            $decoded = \html_entity_decode($decoded, \ENT_QUOTES | \ENT_HTML5, 'UTF-8');
+            $decoded = \str_ireplace('&amp', '&', $decoded);
+            $decoded = (string) \preg_replace_callback('/%u00([0-7][0-9a-f])/i', static function (array $match): string {
+                return \chr((int) \hexdec($match[1]));
+            }, $decoded);
+            $decoded = \str_replace("\x00", '', \rawurldecode($decoded));
+            if ($decoded === $string) {
+                break;
+            }
+            $string = $decoded;
+        }
+
+        $string = \str_replace(\array_merge(['+'], \array_map('chr', \range(0, 32))), '', $string);
+        foreach (['javascript', 'jar', 'applescript', 'vbscript', 'vbs', 'wscript', 'jscript', 'behavior', 'mocha', 'livescript', 'view-source'] as $scheme) {
+            if (\stripos($string, $scheme . ':') === 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * The oracle itself: obfuscated URL schemes in tags are found, escaped text and normal links are not.
      *
      * @return void
@@ -117,7 +191,13 @@ final class PcreFailureTest extends \PHPUnit\Framework\TestCase
             static::assertNotSame([], self::dangers($dangerous), $dangerous);
         }
 
-        foreach (['&lt;a href=&quot;java&amp;#x09;script:alert(1)&quot;&gt;', '<a href="https://example.com/?a=1&amp;b=2">x</a>', '<p>javascript is fun</p>'] as $harmless) {
+        // the string itself as a link, also encoded more than once
+        foreach (['javascript%3A harmless', 'javascript&amp;colon; harmless', 'java%2573cript%26%2358 Username', 'javascript : x', "java\tscript&#58 x", 'javascript&#58&#49;', '%256Aavascript%u003A x', 'JScript%3A name', 'view-source &amp;colon; x'] as $dangerous) {
+            static::assertSame(['script url (the string as a link)'], self::dangers($dangerous), $dangerous);
+        }
+        static::assertContains('script url (the string as a link)', self::dangers('vbscript: msgbox 1'));
+
+        foreach (['&lt;a href=&quot;java&amp;#x09;script:alert(1)&quot;&gt;', '<a href="https://example.com/?a=1&amp;b=2">x</a>', '<p>javascript is fun</p>', '- javascript%3A harmless', 'javascript - harmless', 'JavaScript%3B The Good Parts', 'vbscript - msgbox 1', 'vbscripts: x'] as $harmless) {
             static::assertSame([], self::dangers($harmless), $harmless);
         }
     }
@@ -363,6 +443,255 @@ final class PcreFailureTest extends \PHPUnit\Framework\TestCase
         $antiXss = new AntiXSS();
         static::assertSame('<script>', self::method('_failClosedVendorCall')->invoke($antiXss, [UTF8::class, 'rawurldecode'], '%u003Cscript%u003E'));
         static::assertNull($antiXss->isXssFound());
+    }
+
+    /**
+     * The last check of "xss_clean()" (the returned string must not start with e.g. "javascript:"): here only its regex fails,
+     * because without encoded chars in the string, no other step uses the regex for the encoded "javascript".
+     *
+     * @return void
+     */
+    public function testCheckOfTheReturnedStringFailsClosed()
+    {
+        $property = new \ReflectionProperty(AntiXSS::class, '_cache_never_allowed_call_strings_encoded_regex');
+        $property->setAccessible(true);
+        $propertyOfAllSchemes = new \ReflectionProperty(AntiXSS::class, '_cache_never_allowed_url_schemes_regexes');
+        $propertyOfAllSchemes->setAccessible(true);
+
+        foreach ([
+            'JavaScript: The Good Parts'        => '- JavaScript The Good Parts',
+            'foo & bar foo bar foo bar foo bar' => '- foo &amp; bar foo bar foo bar foo bar',
+        ] as $input => $expected) {
+            $antiXss = new AntiXSS();
+            static::assertSame(\str_replace(':', ' -', $input), $antiXss->xss_clean($input));
+
+            // too much backtracking (the regexes for all schemes are built again with it)
+            $property->setValue($antiXss, ['javascript' => '(?:\D+|<\d+>)*[!?]']);
+            $propertyOfAllSchemes->setValue($antiXss, []);
+            static::assertSame($expected, $antiXss->xss_clean($input));
+            static::assertTrue($antiXss->isXssFound());
+        }
+    }
+
+    /**
+     * The check of an encoded "javascript:": if PCRE fails, the result is not clear, so the string must be reported.
+     *
+     * @return void
+     */
+    public function testCheckOfEncodedJavaScriptUrlFailsClosed()
+    {
+        $method = self::method('_isEncodedNeverAllowedUrl');
+        $antiXss = new AntiXSS();
+
+        // INFO: without encoded chars, only the "preg_replace()" for the spaces can fail and not the regex for the encoded chars
+        foreach (['javascript :' => true, 'Foo Bar' => false] as $input => $expected) {
+            static::assertSame($expected, $method->invoke($antiXss, $input), 'testing: ' . $input);
+
+            $originalBacktrackLimit = \ini_get('pcre.backtrack_limit');
+            \ini_set('pcre.backtrack_limit', '0');
+            try {
+                $isFailing = \preg_replace('#[\x00-\x20+]++#', '', $input) === null;
+                $result = $method->invoke($antiXss, $input);
+            } finally {
+                \ini_set('pcre.backtrack_limit', (string) $originalBacktrackLimit);
+            }
+
+            static::assertTrue($isFailing, 'PCRE must fail in this test: ' . $input);
+            static::assertTrue($result, 'testing: ' . $input);
+        }
+    }
+
+    /**
+     * The regex for encoded chars in "_never_allowed_call_strings" is cached: a call with a failing PCRE must not leave a
+     * weaker regex for the next calls of the same instance.
+     *
+     * @return void
+     */
+    public function testCachedRegexIsNotWeakerAfterPcreFailed()
+    {
+        $antiXss = new AntiXSS();
+        $input = '<p>java&#10;script:)</p>';
+
+        $originalBacktrackLimit = \ini_get('pcre.backtrack_limit');
+        \ini_set('pcre.backtrack_limit', '1');
+        try {
+            $antiXss->xss_clean($input);
+        } finally {
+            \ini_set('pcre.backtrack_limit', (string) $originalBacktrackLimit);
+        }
+
+        static::assertSame('<p>)</p>', $antiXss->xss_clean($input));
+        static::assertTrue($antiXss->isXssFound());
+
+        // chars with more than one byte are not split
+        $antiXss = (new AntiXSS())->addNeverAllowedCallStrings(['fööjs']);
+        static::assertSame('<p>)</p>', $antiXss->xss_clean('<p>&#102;öö&#10;js:)</p>'));
+        static::assertTrue($antiXss->isXssFound());
+    }
+
+    /**
+     * The attributes of a tag must also be filtered, if a value has more chars than "pcre.backtrack_limit" (1 million by
+     * default).
+     *
+     * @return void
+     */
+    public function testAttributesAreFilteredWithVeryLongValue()
+    {
+        foreach (['Foo', \str_repeat('Foo ', 300000)] as $text) {
+            foreach (
+                [
+                    '<a title=">' . $text . '" id=location>x</a>'                   => '<a title=">' . $text . '">x</a>',
+                    '<a name=body title=\'>' . $text . '\'>x</a>'                   => '<a  title=\'>' . $text . '\'>x</a>',
+                    '<img alt=">' . $text . '" src="/a.png" id=foo>'                => '<img alt=">' . $text . '" src="/a.png">',
+                    '<a href="/y" title=\"' . $text . '\" id=location>x</a>'        => '<a href="/y" title=\"' . $text . '\">x</a>',
+                ] as $input => $expected
+            ) {
+                $antiXss = new AntiXSS();
+                $output = $antiXss->xss_clean($input);
+
+                // INFO: no "assertSame()" for the output, because a diff of ~1 MB is not readable
+                static::assertTrue($output === $expected, \substr($input, 0, 40) . ' => ' . \substr($output, 0, 40) . ' ... ' . \substr($output, -40));
+                static::assertTrue($antiXss->isXssFound());
+            }
+        }
+    }
+
+    /**
+     * Every single regex call of the class can fail (e.g. only one regex needs more steps than "pcre.backtrack_limit" for
+     * an input): this must never be taken for "nothing found".
+     *
+     * INFO: this checks a copy of the class, in which one "preg_*()"-call returns null / false: every time, only the
+     *       first time or only the second time it is used for an input (the other calls work, e.g. in the next pass of
+     *       a loop). With a low "pcre.backtrack_limit" an earlier regex fails first and hides the other ones.
+     *
+     * @return void
+     */
+    public function testEveryRegexCanFail()
+    {
+        $class = self::classWithFailingRegex();
+        $payloads = \array_merge(
+            self::payloads(),
+            [
+                '<p>java&#10;script:)</p>',
+                '<a title=">" id=location>x</a>',
+                '<a href="da&Tab;ta:application/xhtml+xml,x">x</a>',
+                '<a href="x" title="a&quot; onclick=&quot;alert(1)">x</a>',
+                '<a title="a formaction=" onclick="alert(1)" class="b" formaction="x">x</a>',
+                '<div data-x="1" on&#99;lick="alert(1)">x</div>',
+                '<a href=java&#115;cript:alert(1)>x</a>',
+                "<a href='j\na\nv\na\ns\nc\nr\ni\np\nt\n:alert(1)'>x</a>",
+                'vbscript: msgbox 1',
+                'JScript%3A name',
+                'java&#10;script&colon; Foo Bar',
+            ]
+        );
+
+        $failures = [];
+        $failedCalls = [];
+        foreach ($payloads as $payload) {
+            self::$failingCall = '';
+            self::$regexCalls = [];
+            $antiXss = new $class();
+            $dangers = self::dangers($antiXss->xss_clean($payload));
+            static::assertTrue($antiXss->isXssFound(), $payload);
+
+            foreach (self::$regexCalls as $call => $count) {
+                // INFO: for a call that is used once, "only the first time" is the same as "every time"
+                foreach ($count > 1 ? [0, 1, 2] : [0] as $time) {
+                    self::$failingCall = (string) $call;
+                    self::$failingTime = $time;
+                    self::$regexCalls = [];
+                    $antiXss = new $class();
+                    $output = $antiXss->xss_clean($payload);
+                    $failedCalls[$call] = true;
+
+                    $problems = \array_diff(self::dangers($output), $dangers);
+                    if ($antiXss->isXssFound() !== true) {
+                        $problems[] = 'not reported as XSS';
+                    }
+                    if ($problems !== []) {
+                        $failures[] = 'line ' . $call . ' (time ' . $time . '): ' . $payload . ' => ' . $output . ' (' . \implode(', ', $problems) . ')';
+                    }
+                }
+            }
+        }
+        self::$failingCall = '';
+
+        static::assertSame([], $failures);
+        static::assertGreaterThan(60, \count($failedCalls));
+    }
+
+    /**
+     * @param string $call
+     *
+     * @return bool
+     */
+    public static function isFailingCall($call): bool
+    {
+        $time = self::$regexCalls[$call] = (self::$regexCalls[$call] ?? 0) + 1;
+
+        return self::$lastCallFailed = $call === self::$failingCall && (self::$failingTime === 0 || self::$failingTime === $time);
+    }
+
+    /**
+     * @return int
+     */
+    public static function lastError(): int
+    {
+        return self::$lastCallFailed ? \PREG_BACKTRACK_LIMIT_ERROR : \preg_last_error();
+    }
+
+    /**
+     * A copy of the class "AntiXSS", in which every "\preg_*(...)" is "(isFailingCall('line:number') ? null : \preg_*(...))".
+     *
+     * @return string
+     */
+    private static function classWithFailingRegex(): string
+    {
+        $class = 'AntiXSSWithFailingRegex';
+        if (\class_exists('voku\helper\\' . $class, false)) {
+            return 'voku\helper\\' . $class;
+        }
+
+        $file = (string) (new \ReflectionClass(AntiXSS::class))->getFileName();
+        $code = '';
+        $line = 1;
+        $openBrackets = [];
+        $callsInLine = [];
+        foreach (\token_get_all((string) \file_get_contents($file)) as $token) {
+            $text = \is_array($token) ? $token[1] : $token;
+            $isName = \is_array($token) && $token[0] !== \T_COMMENT && $token[0] !== \T_DOC_COMMENT
+                && $token[0] !== \T_CONSTANT_ENCAPSED_STRING && $token[0] !== \T_ENCAPSED_AND_WHITESPACE;
+
+            if ($isName && \preg_match('/^\\\\?preg_(replace|replace_callback|match|match_all|split)$/', $text, $matches) === 1) {
+                $callsInLine[$line] = ($callsInLine[$line] ?? 0) + 1;
+                $code = \rtrim($code, '\\') . '(\\' . self::class . '::isFailingCall(\'' . $line . ':' . $callsInLine[$line] . '\') ? '
+                    . (\strpos($matches[1], 'replace') === 0 ? 'null' : 'false') . ' : \\' . \ltrim($text, '\\');
+                $openBrackets[] = 0;
+            } elseif ($isName && \ltrim($text, '\\') === 'preg_last_error') {
+                $code = \rtrim($code, '\\') . '\\' . self::class . '::lastError';
+            } elseif ($isName && $text === '__DIR__') {
+                $code .= \var_export(\dirname($file), true);
+            } elseif ($isName && $text === 'AntiXSS') {
+                $code .= $class;
+            } else {
+                $code .= $text;
+                if ($openBrackets !== [] && ($text === '(' || $text === ')')) {
+                    $last = \count($openBrackets) - 1;
+                    $openBrackets[$last] += $text === '(' ? 1 : -1;
+                    if ($openBrackets[$last] === 0) {
+                        $code .= ')';
+                        \array_pop($openBrackets);
+                    }
+                }
+            }
+
+            $line += \substr_count($text, "\n");
+        }
+
+        eval((string) \substr($code, \strlen('<?php')));
+
+        return 'voku\helper\\' . $class;
     }
 
     public function testNeutralizeFallback()
