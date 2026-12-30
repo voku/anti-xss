@@ -39,23 +39,31 @@ final class BenignContentRegressionTest extends \PHPUnit\Framework\TestCase
             'ansi colors'           => ["\x1B[32mOK\x1B[0m build finished"],
             // ordinary text
             'numeric references'    => ['Copyright &#169 2026, em dash &#8212 here, &#x2014 there'],
-            'entity colon prose'    => ['JavaScript&#58; The Good Parts'],
-            'title'                 => ['JavaScript: The Good Parts'],
-            'title, one word'       => ["JavaScript: Basics\n"],
-            'title, umlaut'         => ['JavaScript: Einführung in Klassen'],
-            'title, no upper case'  => ['JavaScript: 教程'],
-            'title, digits'         => ['JavaScript: 3 ways to loop'],
-            'title, part'           => ['JavaScript: Part 2'],
-            'title, "in"'           => ['JavaScript: Strings in Depth'],
-            'title, "new"'          => ['JavaScript: what is new'],
-            'title, "let"'          => ['JavaScript: let us go'],
-            'title, two lines'      => ["JavaScript: The Good Parts\nby Douglas Crockford"],
             'word in a sentence'    => ['Languages: PHP, but not javascript: sorry'],
-            'title, no script'      => ['Mocha: tests'],
-            'title, punctuation'    => ['JavaScript: The Definitive Guide, 7th Edition!'],
-            'title, "&"'            => ['JavaScript: Tips & Tricks'],
-            'title, "\''            => ["JavaScript: What's new"],
-            'title and html'        => ['JavaScript: The Good Parts<br>by me'],
+            'title, no script'      => ['<p>Mocha: tests</p>'],
+            'title in html'         => ['<p>JavaScript: The Good Parts</p>'],
+            'title in a sentence'   => ['Book: JavaScript: The Good Parts'],
+            'title, " :" in html'   => ['<p>JavaScript : The Good Parts</p>'],
+            'title, " :" behind it' => ['Book: JavaScript : The Good Parts'],
+            'title, more words'     => ['JavaScript is nice : The Good Parts'],
+            'encoded, no scheme'    => ['JavaScript%20%26%20Java &amp;amp; JavaScript%2C JavaScript%3A x'],
+            'encoded, in a URL'     => ['https://example.com/?title=JavaScript%3A%20The%20Good%20Parts'],
+            'start of the word'     => ['J&J'],
+            'encoded, no ":"'       => ['JavaScript&#8250; Basics'],
+            'encoded, umlaut'       => ['%26%23220%3Bber JavaScript%3A x'],
+            'encoded, only "&"'     => [\str_repeat('&amp;', 20) . ' JavaScript&#58; x'],
+            'encoded, no ";"'       => [\str_repeat('&#1055&#1088', 15)],
+            'long, encoded text'    => [\str_repeat('%D0%9F%D1%80%D0%B8', 100)],
+            'long, "&"'             => ['J&' . \str_repeat('J is a company. ', 200)],
+            'long, "&" and tags'    => ['Java & ' . \str_repeat('<b>JavaScript</b> 100% ', 200)],
+            'long, encoded'         => [\str_repeat('%C3%A4 ', 500) . '<b>x</b>'],
+            // only the start is checked, so it must be clear there that this is no "javascript:"
+            'long, "Java"'          => ['Java is a language. ' . \str_repeat('It is used for many things. ', 20)],
+            'long, "JavaScript"'    => ['JavaScript is a language. ' . \str_repeat('It is used for many things. ', 20)],
+            'long, spaces in front' => [\str_repeat(' ', 300) . 'Hello'],
+            'long, empty lines'     => [\str_repeat("\n", 300) . '<p>JavaScript: Basics</p>'],
+            'long, only spaces'     => [\str_repeat(' ', 300)],
+            'long, encoded start'   => ['JavaScript%20is%20' . \str_repeat('used%20for%20many%20things%20', 20)],
             'title in a list'       => ['<ul><li>JavaScript: basics</li><li>JavaScript: Basics</li><li>jar: honey</li></ul>'],
             'title in a paragraph'  => ["<p>\n  I like HTML, CSS &amp; JavaScript: it's great (and fun), ES6/ES7 too.\n</p>"],
             'title behind ";"'      => ['<p>Languages: PHP; JavaScript: basics; Mocha: tests</p>'],
@@ -126,6 +134,70 @@ final class BenignContentRegressionTest extends \PHPUnit\Framework\TestCase
 
         static::assertSame($html, $antiXss->xss_clean($html));
         static::assertFalse($antiXss->isXssFound());
+    }
+
+    /**
+     * As the URL of a link, all these titles are code for the browser: the ":" is replaced and it is reported, because the
+     * application can not know if e.g. "Basics" is a variable. But the text is kept.
+     */
+    public function testTitleThatStartsWithJavaScriptIsStillReadable()
+    {
+        foreach ([
+            'JavaScript: The Good Parts',
+            "JavaScript: Basics\n",
+            'JavaScript: Einführung in Klassen',
+            'JavaScript: 教程',
+            'JavaScript: 3 ways to loop',
+            'JavaScript: Part 2',
+            'JavaScript: Strings in Depth',
+            'JavaScript: what is new',
+            'JavaScript: let us go',
+            "JavaScript: The Good Parts\nby Douglas Crockford",
+            'JavaScript: The Definitive Guide, 7th Edition!',
+            'JavaScript: Tips & Tricks',
+            "JavaScript: What's new",
+            'JavaScript: The Good Parts<br>by me',
+            'JavaScript: Basics',
+            'JavaScript: Tips + Tricks',
+            'JavaScript: Tips &amp; Tricks',
+            'JavaScript: What&#039;s new',
+            'JavaScript: Einf&uuml;hrung',
+            'JavaScript: ES6+',
+            'JavaScript: Object-Oriented Programming',
+            'JavaScript: The Good Parts (2nd edition)',
+            'JavaScript: break out',
+            'JavaScript: class basics',
+            'JavaScript: typeof null',
+            "JavaScript: The Good Parts \xE9",
+            'JavaScript: ',
+        ] as $title) {
+            $antiXss = new AntiXSS();
+            $expected = 'JavaScript -' . \substr($title, \strlen('JavaScript:'));
+
+            static::assertSame($expected, $antiXss->xss_clean($title), $title);
+            static::assertTrue($antiXss->isXssFound(), $title);
+
+            static::assertSame($expected, $antiXss->xss_clean($expected), $title);
+            static::assertFalse($antiXss->isXssFound(), $title);
+        }
+
+        foreach (['JavaScript&#58; The Good Parts', 'JavaScript : The Good Parts', "JavaScript \n: The Good Parts", 'JavaScript&#32;&colon; The Good Parts'] as $title) {
+            $antiXss = new AntiXSS();
+            static::assertSame('JavaScript - The Good Parts', $antiXss->xss_clean($title), $title);
+            static::assertTrue($antiXss->isXssFound(), $title);
+        }
+
+        // "javascript" is allowed
+        $antiXss = (new AntiXSS())->removeNeverAllowedCallStrings(['javascript']);
+        static::assertSame('JavaScript: Basics', $antiXss->xss_clean('JavaScript: Basics'));
+        static::assertFalse($antiXss->isXssFound());
+
+        // the other never allowed URL schemes
+        foreach (['Mocha: tests' => 'Mocha - tests', 'VBScript: The Good Parts' => 'VBScript - The Good Parts', 'Behavior : a study' => 'Behavior - a study'] as $title => $expected) {
+            $antiXss = new AntiXSS();
+            static::assertSame($expected, $antiXss->xss_clean($title));
+            static::assertTrue($antiXss->isXssFound(), $title);
+        }
     }
 
     public function testEventNamesInATagOrAtTheEndAreStillRemoved()

@@ -305,7 +305,9 @@ final class SecurityRegressionTest extends \PHPUnit\Framework\TestCase
         $input = \str_repeat('%0', 32000) . \str_repeat('0', 32000);
         [$output, , $duration] = self::clean($input);
         static::assertLessThan(5.0, $duration);
-        static::assertSame($input, $output);
+        // INFO: with an encoded "javascript:" behind it, this would be a "javascript:" URL after decoding, and only the start
+        //       of the string is checked, so it's reported
+        static::assertSame('- ' . $input, $output);
 
         // "%0C" (form feed) is whitespace and must not join attributes
         [$output, $found] = self::clean('data:text/html,<img%0Csrc=x%0Conerror=print()>');

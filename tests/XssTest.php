@@ -1187,6 +1187,841 @@ final class XssTest extends \PHPUnit\Framework\TestCase
     }
 
     /**
+     * Like the browser: decode the attribute value, then remove the chars that are ignored in a URL.
+     */
+    private static function isJavaScriptUrl(string $string, string $scheme = 'javascript'): bool
+    {
+        $url = \ltrim(\html_entity_decode($string, \ENT_QUOTES | \ENT_HTML5, 'UTF-8'), \implode('', \array_map('chr', \range(0, 32))));
+
+        return \stripos(\str_replace(["\t", "\n", "\r"], '', $url), $scheme . ':') === 0;
+    }
+
+    /**
+     * The browser runs all these strings, if they are used as a link, also if the text looks like a title.
+     *
+     * @return string[]
+     */
+    private static function javaScriptUrls(): array
+    {
+        $urls = [];
+        foreach (['javascript:', ' JavaScript:', "\x01java\nscript\t:", '&#1;&#x20;java&#115;cript&Tab;&colon;', 'javascript&#58', '&#x6A;avascript&#x3a;'] as $scheme) {
+            foreach ([
+                "foo: break foo ; document.body.setAttribute ('x', '1')",
+                "foo: do continue foo ; while (0) ; document.body.setAttribute ('x', '1')",
+                "class A extends Object /*=*/ { static { document.body.setAttribute('x', '1') } }",
+                "0 ? 0 in!/*=*/window : document.body.setAttribute('x', '1')",
+                "0 in%0bwindow ? 'dom' : 'x'",
+                "0 in\u{FEFF}window ? 'dom' : 'x'",
+                "0 in%0bwindow < document.body.setAttribute('x', '1')",
+                "0 ? 1+ACAAIAAg-aa : document.body.setAttribute ('x', '1')",
+                "0 + &quot Good Parts &quot ; document.body.setAttribute ('x', '1')",
+                'Object+0',
+                // the value of a variable is shown as html
+                'Username',
+                'Username, Username',
+                'Tips + Tricks',
+                'The Good Parts',
+                'JavaScript: Username',
+                '',
+            ] as $text) {
+                foreach (['', ' ', '%20', "\u{A0}", 'javascript: '] as $space) {
+                    $url = $scheme . $space . $text;
+                    if (self::isJavaScriptUrl($url)) { // not e.g. "javascript&#580"
+                        $urls[] = $url;
+                    }
+                }
+            }
+        }
+
+        return $urls;
+    }
+
+    public function testReturnedStringIsNeverAJavaScriptUrl()
+    {
+        foreach (self::javaScriptUrls() as $url) {
+            $antiXss = new AntiXSS();
+            $result = $antiXss->xss_clean($url);
+            static::assertFalse(self::isJavaScriptUrl($result), 'testing: ' . $url . ' => ' . $result);
+
+            // the application can use the original input, if nothing was found
+            static::assertTrue($antiXss->isXssFound(), 'testing: ' . $url);
+
+            // the result does not change anymore
+            static::assertSame($result, $antiXss->xss_clean($result), 'testing: ' . $url);
+        }
+
+        // the text is kept
+        $antiXss = new AntiXSS();
+        static::assertSame('javascript - 0 in%0bwindow', $antiXss->xss_clean('javascript: 0 in%0bwindow'));
+        static::assertSame('javascript - Username', $antiXss->xss_clean('javascript: Username'));
+
+        // an object with "__toString()"
+        $object = new class() {
+            public function __toString(): string
+            {
+                return 'javascript: Username';
+            }
+        };
+        /* @phpstan-ignore-next-line | wrong type for the test */
+        static::assertSame('javascript - Username', $antiXss->xss_clean($object));
+        static::assertTrue($antiXss->isXssFound());
+
+        // linear runtime
+        foreach (['&#1;', "\x01", '&#0000', '&Tab;', 'javascript: ', 'javascript&Tab;', 'j&#10;a', 'Foo, ', 'Foo (', ' '] as $part) {
+            $start = \microtime(true);
+            (new AntiXSS())->xss_clean(\str_repeat($part, 5000) . 'javascript: ' . \str_repeat($part, 5000));
+            static::assertLessThan(5.0, \microtime(true) - $start, 'testing: ' . $part);
+        }
+    }
+
+    /**
+     * Decode the whole string again and again, with the functions of PHP in every order.
+     */
+    private static function isJavaScriptUrlAfterDecoding(string $string, string $scheme = 'javascript'): bool
+    {
+        $strings = [$string];
+        for ($i = 0; $i < 4; ++$i) {
+            $decoded = [];
+            foreach ($strings as $string) {
+                if (self::isJavaScriptUrl($string, $scheme)) {
+                    return true;
+                }
+                $decoded[] = \html_entity_decode($string, \ENT_QUOTES | \ENT_HTML5, 'UTF-8');
+                $decoded[] = \htmlspecialchars_decode($string, \ENT_QUOTES);
+                $decoded[] = \rawurldecode($string);
+                $decoded[] = \urldecode($string);
+            }
+            $strings = \array_diff(\array_unique($decoded), $strings);
+        }
+
+        return false;
+    }
+
+    /**
+     * Reference for the check of an encoded "javascript:": decode only one encoded char per step, and try every char as the
+     * next one. This finds everything that a function can return, also if it decodes only some of the chars or if several
+     * functions are used. After that, all control chars and spaces are removed ("+" is a space after "urldecode()").
+     *
+     * INFO: this has no list of encoded chars, so a char that is missing in the library is found
+     */
+    private static function isJavaScriptUrlAfterSteps(string $string): bool
+    {
+        $functions = [
+            static function (string $string): string {
+                return \html_entity_decode($string, \ENT_QUOTES | \ENT_HTML5, 'UTF-8');
+            },
+            // the browser decodes a number also without the ";" and for control chars
+            static function (string $string): string {
+                return (string) \preg_replace_callback('/&#(x[[:xdigit:]]++|\d++);?+/i', static function (array $match): string {
+                    $number = \intval(\ltrim($match[1], 'xX'), \stripos($match[1], 'x') === 0 ? 16 : 10);
+
+                    return $number < 128 ? \chr($number) : '~';
+                }, $string);
+            },
+            // the browser does not need the ";" of "&amp;"
+            static function (string $string): string {
+                return \str_ireplace('&amp', '&', $string);
+            },
+            static function (string $string): string {
+                return \rawurldecode($string);
+            },
+            // "unescape()" of the browser
+            static function (string $string): string {
+                return (string) \preg_replace_callback('/%u([[:xdigit:]]{4})/i', static function (array $match): string {
+                    return (string) (\json_decode('"\u' . $match[1] . '"') ?? $match[0]);
+                }, $string);
+            },
+            // "innerHTML" of the browser removes NUL bytes
+            static function (string $string): string {
+                return \str_replace("\x00", '', $string);
+            },
+        ];
+
+        $spaces = \array_merge(['+'], \array_map('chr', \range(0, 32)));
+        $done = [$string => true];
+        $todo = [$string];
+        while ($todo !== []) {
+            $string = (string) \array_pop($todo);
+            if (\stripos(\str_replace($spaces, '', $string), 'javascript:') === 0) {
+                return true;
+            }
+
+            // every function only gets the text up to the next encoded char, so it can not decode more than one
+            for ($i = \strcspn($string, "%&\x00"), $length = \strlen($string); $i < $length; $i = $end) {
+                $end = $i + 1 + \strcspn($string, "%&\x00", $i + 1);
+                foreach ($functions as $function) {
+                    $decoded = \substr($string, 0, $i) . $function(\substr($string, $i, $end - $i)) . \substr($string, $end);
+                    if (!isset($done[$decoded])) {
+                        $done[$decoded] = true;
+                        $todo[] = $decoded;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Random strings that are often a "javascript:" URL after decoding, but in most cases not with every function.
+     *
+     * @return string[]
+     */
+    private static function randomEncodedJavaScriptUrls(int $count): array
+    {
+        \mt_srand(426);
+        $names = ['&' => '&amp;', '#' => '&num;', '%' => '&percnt;', ';' => '&semi;', ':' => '&colon;', "\t" => '&Tab;', '+' => '&plus;'];
+        $strings = [];
+        while (\count($strings) < $count) {
+            $string = ['', ' ', '+', '%0&fjlig;avascript:', '&#x&fjlig;avascript:'][\mt_rand(0, 4)];
+            $string .= (\strlen($string) > 1 ? '' : ['javascript:', 'javascript:', "javascript \n:", 'java script+:'][\mt_rand(0, 3)]) . ['', '1', ';', 'a', '58', ' Foo'][\mt_rand(0, 5)];
+
+            // encode single chars, most of the time a part of an encoded char
+            for ($layer = \mt_rand(1, 6); $layer > 0; --$layer) {
+                $offset = \mt_rand(0, \strlen($string) - 1);
+                if (\mt_rand(0, 2) > 0 && \preg_match_all('/[&%#;:0-9]/', $string, $matches, \PREG_OFFSET_CAPTURE) > 0) {
+                    $offset = $matches[0][\mt_rand(0, \count($matches[0]) - 1)][1];
+                }
+                $char = $string[$offset];
+                $encoded = ['%' . \bin2hex($char), '&#' . \ord($char) . ';', '&#0' . \ord($char), '&#x' . \bin2hex($char) . ';', '&#x' . \bin2hex($char), '%u00' . \bin2hex($char), $names[$char] ?? '&#' . \ord($char)][\mt_rand(0, 6)];
+                $string = \substr($string, 0, $offset) . $encoded . \substr($string, $offset + 1);
+            }
+
+            // and break some of them
+            if (\mt_rand(0, 1) === 0) {
+                $string = \substr_replace($string, ['', ';', '1', '%', '&', '#', '&#', "\x00", '%00', '&#0;'][\mt_rand(0, 9)], \mt_rand(0, \strlen($string) - 1), \mt_rand(0, 1));
+            }
+            $strings[] = $string;
+        }
+
+        return $strings;
+    }
+
+    /**
+     * Call the private method directly: "xss_clean()" has other filters, too, so they could hide a bug in it.
+     */
+    private static function isEncodedJavaScriptUrl(string $string): bool
+    {
+        return \Closure::bind(static function () use ($string): bool {
+            return (new AntiXSS())->_isEncodedNeverAllowedUrl($string);
+        }, null, AntiXSS::class)();
+    }
+
+    public function testCheckOfEncodedJavaScriptUrlFindsEverythingThatTheReferenceFinds()
+    {
+        $found = 0;
+        $harmless = 0;
+        $falseAlarms = 0;
+        foreach (self::randomEncodedJavaScriptUrls(3000) as $string) {
+            $isReported = self::isEncodedJavaScriptUrl($string);
+            if (self::isJavaScriptUrlAfterSteps($string)) {
+                ++$found;
+                // security: not even one string can be missed
+                static::assertTrue($isReported, 'missed: ' . $string);
+            } else {
+                ++$harmless;
+                $falseAlarms += (int) $isReported;
+            }
+        }
+        static::assertGreaterThan(1000, $found);
+        static::assertGreaterThan(500, $harmless);
+
+        // no security problem: a harmless string can be reported, but this should not happen often (currently never)
+        static::assertLessThanOrEqual($harmless / 100, $falseAlarms);
+    }
+
+    public function testReferenceForEncodedJavaScriptUrlHasNoSpecialChars()
+    {
+        // chars of the private use area are no "%" or "&", also if they are decoded
+        foreach (["javascript\u{E000}3A", "javascript\u{E001}colon;", "java\u{E002}script:", 'javascript&#xE000;3A', 'javascript&#57345;colon;', 'javascript%EE%80%803A', 'javascript%uE0003A'] as $string) {
+            static::assertFalse(self::isJavaScriptUrlAfterSteps($string), 'testing: ' . $string);
+            static::assertFalse(self::isEncodedJavaScriptUrl($string), 'testing: ' . $string);
+
+            // and they do not hide the text behind them
+            static::assertTrue(self::isJavaScriptUrlAfterSteps('javascript%3A' . $string), 'testing: ' . $string);
+            static::assertTrue(self::isEncodedJavaScriptUrl('javascript%3A' . $string), 'testing: ' . $string);
+        }
+    }
+
+    /**
+     * The library must work without optional PHP extensions (e.g. "ext-ctype"), because "composer.json" does not require
+     * them: before, e.g. "ctype_digit()" was used for "&#65;", which is a fatal error without that extension.
+     *
+     * @return void
+     */
+    public function testNoFunctionsOfOptionalExtensionsAreUsed()
+    {
+        $file = (string) (new \ReflectionClass(AntiXSS::class))->getFileName();
+        static::assertGreaterThan(100, \preg_match_all('/(?<![\w\\\\])\\\\([a-z_0-9]++)\(/i', (string) \file_get_contents($file), $matches));
+
+        $extensions = [];
+        foreach (\array_unique($matches[1]) as $function) {
+            if (\function_exists($function)) {
+                $extensions[(string) (new \ReflectionFunction($function))->getExtensionName()][] = $function;
+            }
+        }
+
+        // INFO: "hash" is always there since PHP 7.4, and "filter" is only used for "FILTER_VALIDATE_URL"
+        static::assertSame([], \array_diff_key($extensions, \array_flip(['Core', 'standard', 'pcre', 'hash', 'filter'])));
+
+        // numbers with and without "x", as they are read in the check of the returned string
+        foreach (['&#65;', '&#x41;', '&#X41', '%41&#65', '&#0;&#x0;'] as $harmless) {
+            $antiXss = new AntiXSS();
+            static::assertSame($harmless, $antiXss->xss_clean($harmless));
+            static::assertFalse($antiXss->isXssFound());
+        }
+    }
+
+    public function testCheckOfEncodedJavaScriptUrl()
+    {
+        foreach ([
+            'javascript:'                            => true,
+            'java%00script%3A'                       => true,
+            "java\x00script&#58"                     => true,
+            'java&amp;#0;script&colon;'              => true,
+            // the first encoded char can be complete, or the next one is a part of it
+            'javascript&#58%31;'                     => true,
+            'javascript&#5%38;'                      => true,
+            '&#1&#48&#54;avascript%3A'               => true,
+            ''                                       => false,
+            '%'                                      => false,
+            '&'                                      => false,
+            'javascript'                             => false,
+            'javascript%'                            => false,
+            'javascript&#580;'                       => false,
+            'javascript&#8250;'                      => false,
+            'javascript&#99999999999999999999;'      => false,
+            'javascript&#x3a3a3a3a3a3a3a3a3a3a3a3a;' => false,
+            'javascript&foo; %3A'                    => false,
+            'x%3Ajavascript%3A'                      => false,
+            // no part of the promise: strings of JavaScript / JSON, and functions that calculate a wrong char
+            'javascript\u003a'                       => false,
+            'javascript\x3a'                         => false,
+            'javascript&#314;'                       => false,
+            'javascript&#65594;'                     => false,
+            // no part of the promise: the tab or newline is removed before the decoding
+            "java%7\t3cript%3A"                      => false,
+            "javascript%3\nA"                        => false,
+            "javascript&#5\r8;"                      => false,
+            // but the browser ignores it behind the decoding
+            "java\t%73cript\n%3A"                    => true,
+            'java%0973cript%3A'                      => false,
+            'java%09%73cript&Tab;%3A'                => true,
+            // and code that compresses the html can remove the other spaces and control chars
+            'javascript :'                           => true,
+            "javascript \n:"                         => true,
+            "java\x0B \fscript\x01:"                 => true,
+            'javascript%20%0A%3A'                    => true,
+            'javascript+%3A'                         => true,
+            'java&#32;script&amp;#32;&colon;'        => true,
+            'javascript is :'                        => false,
+            'javascript %20 3A'                      => false,
+            // no part of the promise: other chars are removed
+            "javascript\u{A0}:"                      => false,
+            'javascript&nbsp;:'                      => false,
+            'javascript-:'                           => false,
+        ] as $string => $expected) {
+            static::assertSame($expected, self::isEncodedJavaScriptUrl((string) $string), 'testing: ' . $string);
+        }
+
+        // not clear: the string is too long, or there are too many ways to read it
+        static::assertTrue(self::isEncodedJavaScriptUrl(\str_repeat('%20', 100)));
+        static::assertTrue(self::isEncodedJavaScriptUrl(\str_repeat('%20', 82) . 'javascript%3A'));
+        static::assertTrue(self::isEncodedJavaScriptUrl('javascript' . \str_repeat(' ', 247)));
+        static::assertTrue(self::isEncodedJavaScriptUrl(\str_repeat('&#1&#48', 30)));
+        static::assertFalse(self::isEncodedJavaScriptUrl(\str_repeat('%20', 60)));
+        static::assertFalse(self::isEncodedJavaScriptUrl(\str_repeat('%20', 60) . \str_repeat('x', 1000)));
+
+        // spaces and control chars in front of the text do not count for the limit
+        foreach ([' ', "\n", "\t", "\r\n", "\x00", '+', " \n\t"] as $space) {
+            foreach ([200, 246, 255, 256, 257, 1000] as $count) {
+                $spaces = \str_repeat($space, $count);
+                foreach (['', 'Hello', 'JavaScript is nice', '<p>x</p>', '%20x', 'java'] as $harmless) {
+                    static::assertFalse(self::isEncodedJavaScriptUrl($spaces . $harmless), 'testing: ' . $count . ' | ' . $harmless);
+                }
+                foreach (['javascript:', 'javascript%3A x', '%20 javascript&amp;colon; x', 'vbscript : x'] as $url) {
+                    static::assertTrue(self::isEncodedJavaScriptUrl($spaces . $url), 'testing: ' . $count . ' | ' . $url);
+                }
+            }
+        }
+
+        // the limit is for all steps together, and not only for the strings that are not checked yet
+        $crafted = \str_repeat('&#0', 85);
+        $start = \microtime(true);
+        for ($i = 0; $i < 3000; ++$i) {
+            self::isEncodedJavaScriptUrl($crafted);
+        }
+        static::assertLessThan(3.0, \microtime(true) - $start);
+
+        // and this is fast
+        foreach (['&#0', '&#9%39', '%25', '&#x&#x', '&#1&#48', '%2%35', "\x00", '&', '%', '&amp', '%%32%35'] as $part) {
+            $start = \microtime(true);
+            self::isEncodedJavaScriptUrl(\str_repeat($part, 100000));
+            static::assertLessThan(0.5, \microtime(true) - $start, 'testing: ' . $part);
+        }
+    }
+
+    public function testReturnedStringIsNoJavaScriptUrlAfterDecoding()
+    {
+        foreach ([
+            'javascript&amp;colon;',
+            'javascript&amp;amp;amp;colon;',
+            'JavaScript%3A',
+            'javascript%253A',
+            'javascript%26colon%3B',
+            'java&amp;#115;cript&#x26;#x3a;',
+            'java%2573cript%26%2358;',
+            '%25256Aavascript%25253A',
+            '%u006aavascript%u003a',
+            '&amp;Tab;javascript&amp;NewLine;&amp;colon;',
+            '%20%01javascript%09%3A',
+            // a part of the character reference is encoded
+            'javascript&#5%38;',
+            'java&%23115;cript&&num;58;',
+            '%%36aavascript%3%41',
+            // the browser does not need the ";"
+            'javascript%26%2358',
+            'javascript%26%23X3a',
+            'javascript&amp#58;',
+            // "htmlspecialchars_decode()" decodes only the "&amp;", and then the ":" ends in front of the "&#49;"
+            'javascript&amp;#58&#49;;',
+            'javascript&amp;amp;#x3a&#x31;;',
+            'java&amp;#115&#99;ript&amp;colon;',
+            // "innerHTML" removes NUL bytes
+            'java%2500script%253A',
+            'java&amp;#0;script&amp;colon;',
+            'java&#37;00script%3A',
+        ] as $scheme) {
+            foreach ([' Foo', ' The Good Parts', ' Tips & Tricks', "\nFoo", ' Foo <b>x</b>', ' <b title="%3A">x</b> &amp;'] as $text) {
+                $url = $scheme . $text;
+
+                $antiXss = new AntiXSS();
+                static::assertSame('- ' . $url, $antiXss->xss_clean($url), 'testing: ' . $url);
+                static::assertTrue($antiXss->isXssFound(), 'testing: ' . $url);
+
+                // the result does not change anymore, but inside of a text "javascript: Tips & Tricks" is removed
+                if (\strpos($text, 'Tips') === false) {
+                    static::assertSame('- ' . $url, $antiXss->xss_clean('- ' . $url), 'testing: ' . $url);
+                    static::assertFalse($antiXss->isXssFound(), 'testing: ' . $url);
+                }
+            }
+        }
+
+        // the decoded string is never returned
+        foreach (['java&amp;NewLine;script&amp;colon; Foo', 'java%0Ascript%3A Foo', '+javascript%3A Foo', '+javascript%3A Tips & Tricks', 'javascript&amp;colon; &amp;lt;img src=x onerror=alert(1)&amp;gt;', 'javascript%253A %253Cscript%253Ealert(1)%253C/script%253E'] as $url) {
+            $antiXss = new AntiXSS();
+            $result = $antiXss->xss_clean($url);
+            static::assertTrue($antiXss->isXssFound(), $url);
+            static::assertFalse(self::isJavaScriptUrlAfterDecoding($result), $result);
+            static::assertFalse(\strpos($result, '<script'), $result);
+            static::assertFalse(\strpos($result, 'onerror'), $result);
+        }
+
+        // "javascript" is allowed
+        $antiXss = (new AntiXSS())->removeNeverAllowedCallStrings(['javascript']);
+        static::assertSame('JavaScript%3A Basics', $antiXss->xss_clean('JavaScript%3A Basics'));
+        static::assertFalse($antiXss->isXssFound());
+    }
+
+    public function testReturnedStringIsNoJavaScriptUrlInCompressedHtml()
+    {
+        // simple functions that compress html, as they are used in many projects
+        $functions = [
+            'keep the last char'    => static function (string $html): string {
+                return (string) \preg_replace(['/\>[^\S ]+/s', '/[^\S ]+\</s', '/(\s)+/s'], ['>', '<', '\\1'], $html);
+            },
+            'two or more'           => static function (string $html): string {
+                return (string) \preg_replace('/\s{2,}/', '', $html);
+            },
+            'tabs, newlines, "  "'  => static function (string $html): string {
+                return \str_replace(["\r\n", "\r", "\n", "\t", '  '], '', $html);
+            },
+            'trim every line'       => static function (string $html): string {
+                return \implode('', \array_map('trim', \explode("\n", $html)));
+            },
+            'around ":"'            => static function (string $html): string {
+                return (string) \preg_replace('/\s*([{};:,])\s*/', '$1', $html);
+            },
+            'everything'            => static function (string $html): string {
+                return (string) \preg_replace('/[\x00-\x20]+/', '', $html);
+            },
+        ];
+
+        $chars = [' ', "\t", "\n", "\r", "\f", "\v", "\x01"];
+        $spaces = $chars;
+        foreach ($chars as $first) {
+            foreach ($chars as $second) {
+                $spaces[] = $first . $second;
+                $spaces[] = $first . $second . "\n";
+            }
+        }
+
+        $found = [];
+        foreach ($spaces as $space) {
+            foreach (['javascript' . $space . ':', 'JavaScript' . \rawurlencode($space) . '%3A', 'java' . $space . 'script' . $space . ':', $space . 'javascript' . $space . ':'] as $scheme) {
+                $url = $scheme . " foo: break foo ; document.body.setAttribute ('x', '1')";
+                $antiXss = new AntiXSS();
+                $result = $antiXss->xss_clean($url);
+                static::assertTrue($antiXss->isXssFound(), 'testing: ' . $url);
+
+                foreach ($functions as $name => $function) {
+                    static::assertFalse(self::isJavaScriptUrl($function($result)), 'testing: ' . $name . ' | ' . $url . ' => ' . $result);
+                    static::assertFalse(self::isJavaScriptUrl($function(\rawurldecode($result))), 'testing: ' . $name . ' | ' . $url . ' => ' . $result);
+
+                    // the test is only useful, if the function creates a new URL
+                    if (!self::isJavaScriptUrl(\rawurldecode($url)) && self::isJavaScriptUrl($function(\rawurldecode($url)))) {
+                        $found[$name] = true;
+                    }
+                }
+            }
+        }
+        static::assertSame(\array_keys($functions), \array_values(\array_intersect(\array_keys($functions), \array_keys($found))));
+    }
+
+    public function testReturnedStringIsNoJavaScriptUrlAfterDecodingOfRandomStrings()
+    {
+        \mt_srand(426);
+        $found = 0;
+        for ($i = 0; $i < 3000; ++$i) {
+            $string = 'javascript:' . [' Foo', ' Tips & Tricks', ' Foo <b>x</b>', ''][\mt_rand(0, 3)];
+            for ($layer = \mt_rand(1, 3); $layer > 0; --$layer) {
+                $encoded = '';
+                foreach (\str_split($string) as $char) {
+                    $encoded .= [$char, $char, \rawurlencode($char), '%' . \bin2hex($char), '&#' . \ord($char) . ';', '&#x' . \bin2hex($char) . ';', \htmlspecialchars($char)][\mt_rand(0, 6)];
+                }
+                $string = $encoded;
+            }
+
+            $antiXss = new AntiXSS();
+            $result = $antiXss->xss_clean($string);
+            static::assertFalse(self::isJavaScriptUrlAfterDecoding($result), 'testing: ' . $string . ' => ' . $result);
+            if (self::isJavaScriptUrlAfterDecoding($string)) {
+                static::assertTrue($antiXss->isXssFound(), 'testing: ' . $string);
+                ++$found;
+            }
+        }
+        static::assertGreaterThan(2000, $found);
+    }
+
+    public function testReturnedStringIsNoJavaScriptUrlAfterStepsOfRandomStrings()
+    {
+        // "javascript:1", if the steps are used in the right order, but not with "html_entity_decode()"
+        static::assertTrue(self::isJavaScriptUrlAfterSteps('javascript&amp;#58&#49;'));
+        static::assertFalse(self::isJavaScriptUrl(\html_entity_decode('javascript&amp;#58&#49;', \ENT_QUOTES | \ENT_HTML5, 'UTF-8')));
+
+        $found = 0;
+        foreach (self::randomEncodedJavaScriptUrls(3000) as $string) {
+            $antiXss = new AntiXSS();
+            $result = $antiXss->xss_clean($string);
+            static::assertFalse(self::isJavaScriptUrlAfterSteps($result), 'testing: ' . $string . ' => ' . $result);
+            if (self::isJavaScriptUrlAfterSteps($string)) {
+                static::assertTrue($antiXss->isXssFound(), 'testing: ' . $string);
+                ++$found;
+            }
+        }
+        static::assertGreaterThan(1000, $found);
+    }
+
+    public function testDecodingOfTheReturnedStringIsLimited()
+    {
+        // only the start of the string is checked, so the scheme can be behind the limit or on it
+        foreach (['%20', '%2520', '&amp;#32;', '&amp;Tab;'] as $space) {
+            foreach (['javascript%3A', 'java&amp;#115cript&amp;#58;', 'java%26%23115;cript%26%2358;'] as $scheme) {
+                for ($i = 0; $i < 60; ++$i) {
+                    foreach (['', '<b>x</b>'] as $html) {
+                        $url = \str_repeat($space, \intdiv(256 - $i, \strlen($space))) . $scheme . ' Foo' . $html;
+                        $antiXss = new AntiXSS();
+                        static::assertSame('- ' . $url, $antiXss->xss_clean($url));
+                        static::assertTrue($antiXss->isXssFound());
+                    }
+                }
+            }
+        }
+        foreach (['%' . \str_repeat('25', 3000) . '3A', '&' . \str_repeat('amp;', 3000) . 'colon;', '&amp;#' . \str_repeat('0', 3000) . '58;', \str_repeat('%', 3000) . \str_repeat('3', 2999) . 'A'] as $colon) {
+            foreach (['', '<b>x</b>'] as $html) {
+                $antiXss = new AntiXSS();
+                static::assertSame('- javascript' . $colon . ' Foo' . $html, $antiXss->xss_clean('javascript' . $colon . ' Foo' . $html));
+                static::assertTrue($antiXss->isXssFound());
+            }
+        }
+
+        // too many meanings: also reported, if there is no "javascript:"
+        foreach (['&#53', '&%2348', '&#50&#53', '%&#50&#53'] as $part) {
+            $antiXss = new AntiXSS();
+            static::assertSame('- ' . \str_repeat($part, 60), $antiXss->xss_clean(\str_repeat($part, 60)));
+            static::assertTrue($antiXss->isXssFound());
+        }
+
+        // the html-tag turns off the decoding of the text in the other steps, so this is the runtime of the last check
+        foreach (['%25', '25', 'amp;', '#38;', '%', '%2', '&#97;mp;', '&#0', '%20', '%0'] as $part) {
+            foreach (['javascript%', 'javascript&', ''] as $start) {
+                $time = \microtime(true);
+                (new AntiXSS())->xss_clean($start . \str_repeat($part, 20000) . '3A Foo<b>x</b>');
+                static::assertLessThan(5.0, \microtime(true) - $time, 'testing: ' . $start . $part);
+            }
+        }
+    }
+
+    public function testReturnedStringIsNeverAJavaScriptUrlWithACustomReplacement()
+    {
+        $urls = self::javaScriptUrls();
+        // the replacement and the text behind it are a new URL
+        $urls[] = 'javascript:script: Username';
+        $urls[] = 'javascript:: Username';
+        $urls[] = 'javascript:alert(1)javascript: Username';
+        $urls[] = 'javascript:alert(1)javascript&amp;colon; Username';
+
+        foreach (['[removed]', 'java', 'javascript', 'javascript:', ' JavaScript&colon;', '&#106;avascript: Foo', '$1', '\\1', '${1}', "\t"] as $replacement) {
+            $antiXss = (new AntiXSS())->setReplacement($replacement);
+            foreach ($urls as $url) {
+                $result = $antiXss->xss_clean($url);
+                static::assertFalse(self::isJavaScriptUrl($result), 'testing: ' . $replacement . ' | ' . $url . ' => ' . $result);
+                static::assertTrue($antiXss->isXssFound(), 'testing: ' . $replacement . ' | ' . $url);
+                static::assertFalse(self::isJavaScriptUrl($antiXss->xss_clean($result)), 'testing: ' . $replacement . ' | ' . $url);
+            }
+
+            static::assertSame('JavaScript - The Good Parts', $antiXss->xss_clean('JavaScript: The Good Parts'));
+        }
+    }
+
+    public function testReturnedStringIsNoJavaScriptUrlAfterDecodingWithACustomReplacement()
+    {
+        $urls = [
+            'javascript:alert(1)',
+            'javascript:alert(1);%3A Foo',
+            'javascript:alert(1);&amp;colon; Foo',
+            'javascript:alert(1)//3A Foo',
+            'javascript:alert(1)(58; Foo',
+            'javascript:javascript%253A Foo',
+            'javascript&colon;alert(1)javascript&amp;#58; Foo',
+            'java%2573cript%253A Foo',
+            'javascript&amp;#58&#49;; Foo',
+            'java%2500script%26colon%3B Foo',
+            '<script>alert(1)</script>javascript%3A Foo',
+            '<script>alert(1)</script>:Foo',
+            '<script>alert(1)</script>%3AFoo',
+            '<script>alert(1)</script>script&amp;colon;Foo',
+        ];
+
+        // a part of the URL is in the replacement, and it is also encoded
+        foreach (['', '%', '&', '&amp;', '&#', '%25', "\x00", '+', 'java', 'java%73', 'javascript', 'javascript%', 'javascript%253', 'javascript&#', 'javascript&amp;', 'javascript%3A', 'javascript%253A', 'javascript&amp;colon;', 'java%2573cript%26%2358;', '%0', 'javascript&#5'] as $replacement) {
+            $antiXss = (new AntiXSS())->setReplacement($replacement);
+            foreach ($urls as $url) {
+                $result = $antiXss->xss_clean($url);
+                static::assertFalse(self::isJavaScriptUrlAfterSteps($result), 'testing: ' . $replacement . ' | ' . $url . ' => ' . $result);
+                static::assertFalse(self::isJavaScriptUrlAfterDecoding($result), 'testing: ' . $replacement . ' | ' . $url . ' => ' . $result);
+                static::assertTrue($antiXss->isXssFound(), 'testing: ' . $replacement . ' | ' . $url);
+
+                $result = $antiXss->xss_clean($result);
+                static::assertFalse(self::isJavaScriptUrlAfterSteps($result), 'testing again: ' . $replacement . ' | ' . $url . ' => ' . $result);
+            }
+        }
+    }
+
+    public function testReturnedStringIsCheckedAlsoIfTheColonWasReplaced()
+    {
+        // the ":" is replaced, and the start of the string has too many encoded chars, so it is also reported by the last check
+        $spaces = \str_repeat('&#1;', 100);
+        $antiXss = new AntiXSS();
+        static::assertSame('- ' . $spaces . 'javascript - Foo', $antiXss->xss_clean($spaces . 'javascript: Foo'));
+        static::assertTrue($antiXss->isXssFound());
+
+        // only the ":" is replaced
+        $spaces = \str_repeat('&#1;', 10);
+        static::assertSame($spaces . 'javascript - Foo', $antiXss->xss_clean($spaces . 'javascript: Foo'));
+        static::assertTrue($antiXss->isXssFound());
+    }
+
+    public function testBigArrayWithCraftedUrlsIsFastAndNeedsLittleMemory()
+    {
+        $crafted = [];
+        foreach (['&#0', '&#9%39', '&#1&#48', '%2%35', '&#x&#x', '&amp', '%%32%35', "%0\x00"] as $part) {
+            for ($i = 0; $i < 125; ++$i) {
+                $crafted[] = \substr(\str_repeat($part, 100), 0, 250) . \sprintf('%06d', $i);
+            }
+        }
+
+        // INFO: without "memory_reset_peak_usage()" (PHP < 8.2), the peak can be from an earlier test, so it's only
+        //       measured with PHP >= 8.2
+        $measurePeak = \function_exists('memory_reset_peak_usage');
+        if ($measurePeak) {
+            \memory_reset_peak_usage();
+        }
+        $before = \memory_get_usage();
+        $start = \microtime(true);
+        $antiXss = new AntiXSS();
+        $result = $antiXss->xss_clean($crafted);
+        $duration = \microtime(true) - $start;
+        $peak = \memory_get_peak_usage() - $before;
+
+        static::assertCount(1000, $result);
+        static::assertTrue($antiXss->isXssFound());
+        static::assertLessThan(10.0, $duration);
+        if ($measurePeak) {
+            static::assertLessThan(16 * 1024 * 1024, $peak);
+        }
+    }
+
+    /**
+     * The other never allowed URL schemes (e.g. "vbscript:") are handled like "javascript:": only words behind the scheme
+     * were kept and not reported, but words are also code, e.g. "vbscript: msgbox 1" or "jscript: name" in old browsers.
+     */
+    public function testReturnedStringIsNeverAUrlWithAnotherNeverAllowedScheme()
+    {
+        $schemes = \Closure::bind(static function (): array {
+            return (new AntiXSS())->_never_allowed_call_strings;
+        }, null, AntiXSS::class)();
+        static::assertContains('vbscript', $schemes);
+        static::assertContains('view-source', $schemes);
+        static::assertGreaterThan(10, \count($schemes));
+
+        $compress = static function (string $html): string {
+            return (string) \preg_replace('/[\x00-\x20]+/', '', $html);
+        };
+        // the browser decodes a number also without the ";" and for control chars
+        $decode = static function (string $html): string {
+            return \html_entity_decode((string) \preg_replace_callback('/&#(x[[:xdigit:]]++|\d++);?+/i', static function (array $match): string {
+                return \chr(\intval(\ltrim($match[1], 'xX'), \stripos($match[1], 'x') === 0 ? 16 : 10));
+            }, $html), \ENT_QUOTES | \ENT_HTML5, 'UTF-8');
+        };
+
+        // INFO: "javascript:" has its own tests, and the filters remove more of its text (e.g. "javascript: name")
+        foreach (\array_diff($schemes, ['javascript']) as $scheme) {
+            foreach (['msgbox 1', 'execute name', 'name', 'Username', 'The Good Parts', 'throw 1', ''] as $text) {
+                // plain or encoded once: the ":" is replaced and the text is kept
+                foreach ([
+                    $scheme . ':',
+                    ' ' . \ucfirst($scheme) . ':',
+                    "\x01" . \substr($scheme, 0, 2) . "\n" . \substr($scheme, 2) . ':',
+                    '&#1;&#x20;' . $scheme . '&colon;',
+                    '&#' . \ord($scheme[0]) . ';' . \substr($scheme, 1) . '&#x3a;',
+                    $scheme . ' :',
+                    $scheme . "\t\n&#32;&#58",
+                ] as $start) {
+                    $url = $start . ' ' . $text;
+                    static::assertTrue(self::isJavaScriptUrl($compress($decode($url)), $scheme), 'testing: ' . $url);
+
+                    $antiXss = new AntiXSS();
+                    $result = $antiXss->xss_clean($url);
+                    static::assertTrue($antiXss->isXssFound(), 'testing: ' . $url);
+                    static::assertFalse(self::isJavaScriptUrlAfterDecoding($result, $scheme), 'testing: ' . $url . ' => ' . $result);
+                    static::assertFalse(self::isJavaScriptUrlAfterDecoding($compress($result), $scheme), 'testing: ' . $url . ' => ' . $result);
+                    static::assertSame(' - ' . $text, \substr($result, -\strlen(' - ' . $text)), 'testing: ' . $url);
+
+                    // the result does not change anymore
+                    static::assertSame($result, $antiXss->xss_clean($result), 'testing: ' . $url);
+                    static::assertFalse($antiXss->isXssFound(), 'testing: ' . $url);
+                }
+
+                // encoded more than once, or with URL encoding: the decoded string is never returned
+                foreach ([
+                    $scheme . '%3A',
+                    $scheme . '%253a',
+                    $scheme . '&amp;colon;',
+                    $scheme . '%26%2358',
+                    $scheme . '%u003A',
+                    '%' . \dechex(\ord($scheme[0])) . \substr($scheme, 1) . '&amp;#58;',
+                    \substr($scheme, 0, 1) . '%00' . \substr($scheme, 1) . '+%3A',
+                    '%2520' . $scheme . '%2520%253A',
+                ] as $start) {
+                    $url = $start . ' ' . $text;
+
+                    $antiXss = new AntiXSS();
+                    $result = $antiXss->xss_clean($url);
+                    static::assertSame('- ' . $url, $result, 'testing: ' . $url);
+                    static::assertTrue($antiXss->isXssFound(), 'testing: ' . $url);
+
+                    static::assertSame($result, $antiXss->xss_clean($result), 'testing: ' . $url);
+                    static::assertFalse($antiXss->isXssFound(), 'testing: ' . $url);
+                }
+            }
+
+            // no URL scheme: the string is not changed
+            foreach ([$scheme, $scheme . ' is a word: text', $scheme . 's: text', 'a' . $scheme . ': text', $scheme . '%3B text', 'Book: ' . $scheme . ': text', '<p>' . $scheme . ': text</p>'] as $harmless) {
+                $antiXss = new AntiXSS();
+                static::assertSame($harmless, $antiXss->xss_clean($harmless));
+                static::assertFalse($antiXss->isXssFound(), $harmless);
+            }
+        }
+
+        // the replacement and the text behind it are a new URL
+        foreach (['vbscript', 'vbscript:', ' VBScript&colon;', 'jscript%3A'] as $replacement) {
+            $antiXss = (new AntiXSS())->setReplacement($replacement);
+            foreach (['javascript:alert(1): name', 'vbscript:msgbox(1): name', 'vbscript:x(1)vbscript: name', 'javascript:: name'] as $url) {
+                $result = $antiXss->xss_clean($url);
+                static::assertTrue($antiXss->isXssFound(), 'testing: ' . $replacement . ' | ' . $url);
+                foreach (['javascript', 'vbscript', 'jscript'] as $scheme) {
+                    static::assertFalse(self::isJavaScriptUrlAfterDecoding($result, $scheme), 'testing: ' . $replacement . ' | ' . $url . ' => ' . $result);
+                }
+            }
+        }
+
+        // a new scheme, also with a "+" (it is a space after "urldecode()")
+        $antiXss = (new AntiXSS())->addNeverAllowedCallStrings(['web+foo']);
+        static::assertSame('web+foo - Foo Bar', $antiXss->xss_clean('web+foo: Foo Bar'));
+        static::assertTrue($antiXss->isXssFound());
+        static::assertSame('- web%2Bfoo%3A Foo Bar', $antiXss->xss_clean('web%2Bfoo%3A Foo Bar'));
+        static::assertTrue($antiXss->isXssFound());
+        static::assertSame('web+bar: Foo Bar', $antiXss->xss_clean('web+bar: Foo Bar'));
+        static::assertFalse($antiXss->isXssFound());
+
+        // a scheme that is allowed
+        $antiXss = (new AntiXSS())->removeNeverAllowedCallStrings(['mocha']);
+        static::assertSame('Mocha: tests', $antiXss->xss_clean('Mocha: tests'));
+        static::assertSame('Mocha%3A tests', $antiXss->xss_clean('Mocha%3A tests'));
+        static::assertFalse($antiXss->isXssFound());
+        static::assertSame('VBScript - Basics', $antiXss->xss_clean('VBScript: Basics'));
+        static::assertTrue($antiXss->isXssFound());
+
+        // the schemes are cached, and a change of them is used by the same instance
+        $antiXss->addNeverAllowedCallStrings(['mocha']);
+        static::assertSame('Mocha - tests', $antiXss->xss_clean('Mocha: tests'));
+        static::assertSame('- Mocha%3A tests', $antiXss->xss_clean('Mocha%3A tests'));
+        $antiXss->removeNeverAllowedCallStrings(['mocha', 'vbscript']);
+        static::assertSame('Mocha: tests', $antiXss->xss_clean('Mocha: tests'));
+        static::assertSame('VBScript%3A Basics', $antiXss->xss_clean('VBScript%3A Basics'));
+        static::assertFalse($antiXss->isXssFound());
+
+        // many new schemes (one regex for all of them is too large for PCRE)
+        $newSchemes = [];
+        for ($i = 0; $i < 200; ++$i) {
+            $newSchemes[] = 'my-long-scheme-' . $i . 'x';
+        }
+        $antiXss = (new AntiXSS())->addNeverAllowedCallStrings($newSchemes);
+        foreach (['Hello world', '<p>What is new?</p>', 'my-long-scheme-1: x'] as $harmless) {
+            static::assertSame($harmless, $antiXss->xss_clean($harmless));
+            static::assertFalse($antiXss->isXssFound(), $harmless);
+        }
+        foreach (['my-long-scheme-0x', 'my-long-scheme-199x', 'javascript', 'vbscript'] as $scheme) {
+            static::assertSame($scheme . ' - Foo Bar', $antiXss->xss_clean($scheme . ': Foo Bar'));
+            static::assertTrue($antiXss->isXssFound(), $scheme);
+        }
+    }
+
+    public function testJavaScriptUrlInAnArrayIsFound()
+    {
+        $antiXss = new AntiXSS();
+
+        foreach ([
+            ['JavaScript: Basics', 'foo', 'bar'],
+            ['foo', 'JavaScript: Basics', 'bar'],
+            ['foo', 'bar', 'JavaScript: Basics'],
+            ['a' => 'foo', 'b' => ['c' => ['JavaScript: Basics']], 'd' => 'bar'],
+        ] as $input) {
+            $expected = $input;
+            \array_walk_recursive($expected, static function (&$value) {
+                $value = \str_replace('JavaScript:', 'JavaScript -', $value);
+            });
+
+            static::assertSame($expected, $antiXss->xss_clean($input));
+            static::assertTrue($antiXss->isXssFound());
+
+            static::assertSame($expected, $antiXss->xss_clean($expected));
+            static::assertFalse($antiXss->isXssFound());
+        }
+    }
+
+    /**
      * Only text that can not be the start of an attribute value is kept.
      */
     public function testUrlWithCodeIsRemovedFromAttributes()
